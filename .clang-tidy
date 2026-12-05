@@ -1,0 +1,33 @@
+---
+Checks: >
+  -*,
+  bugprone-*,
+  -bugprone-easily-swappable-parameters,
+  concurrency-*,
+  performance-*,
+  readability-function-size,
+  readability-function-cognitive-complexity,
+  readability-identifier-length,
+  readability-magic-numbers,
+  readability-braces-around-statements,
+  readability-else-after-return,
+  cppcoreguidelines-no-malloc,
+  cppcoreguidelines-owning-memory,
+  modernize-use-nodiscard
+WarningsAsErrors: '*'
+HeaderFilterRegex: '(odom_core|odom_ros|livox_driver|odom_tools|odom_sim)/.*'
+CheckOptions:
+  - key: readability-function-size.LineThreshold
+    value: '60'
+  - key: readability-function-size.ParameterThreshold
+    value: '5'
+  - key: readability-function-size.NestingThreshold
+    value: '3'
+  - key: readability-function-cognitive-complexity.Threshold
+    value: '25'
+  - key: readability-identifier-length.MinimumVariableNameLength
+    value: '1'
+  - key: readability-identifier-length.MinimumParameterNameLength
+    value: '1'
+  - key: readability-magic-numbers.IgnoredIntegerValues
+    value: '0;1;2;3;4;6;21;27'

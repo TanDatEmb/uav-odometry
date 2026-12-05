@@ -1,0 +1,15 @@
+# Owner approval required: spec, ICD, ADR, PX4 config, CI and agent rules.
+/docs/spec/   @TanDatEmb
+/docs/icd/    @TanDatEmb
+/docs/adr/    @TanDatEmb
+/px4_config/  @TanDatEmb
+/ci/          @TanDatEmb
+/.github/     @TanDatEmb
+/.agents/     @TanDatEmb
+/AGENTS.md    @TanDatEmb
+/CLAUDE.md    @TanDatEmb
+
+# Code: SA/SE review (same account until more reviewers are added).
+/odom_core/    @TanDatEmb
+/livox_driver/ @TanDatEmb
+/odom_ros/     @TanDatEmb
