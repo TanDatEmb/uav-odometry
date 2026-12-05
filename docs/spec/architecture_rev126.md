@@ -329,10 +329,10 @@ Không nhất quán ⇒ không reset, ToF tiếp tục bị loại; p\_z không 
 
 ### M10. Khung f̂, F và EV
 
-Tư thế EV (đổi ENU/FLU → NED/FRD bằng ma trận cố định M = \[\[0,1,0\],\[1,0,0\],\[0,0,−1\]\]) và hiệp phương sai gửi kèm, có sàn dương bằng kẹp trị riêng:
+Tư thế EV (đổi ENU/FLU → NED/FRD bằng ma trận cố định M = \[\[0,1,0\],\[1,0,0\],\[0,0,−1\]\]) và hiệp phương sai gửi kèm, có sàn dương bằng kẹp trị riêng. Vị trí phát là gốc thân p + Rℓ\_B (ℓ\_B là tịnh tiến của T\_B^I), nên Σ\_p lan truyền khối 6×6 P\_θp của (δθ, δp) qua J\_B, gồm cả phần do sai tư thế nhân cánh tay đòn (kiểm số và sai phân hữu hạn: `ci/scripts/tests/test_spec_numeric.py`):
 
 ```latex
-T_B^F=F\,T_I^O\,T_B^I,\quad \Sigma_p=\mathrm{floor}\big(R_z(\psi_F)P_{pp}R_z(\psi_F)^\top,\sigma_{EV,\min}^2\big),\quad \Sigma_v=\mathrm{floor}\big(R_z(\psi_F)P_{vv}R_z(\psi_F)^\top,\sigma_{EV,v\min}^2\big),\quad \sigma_\psi^2=\max\big((\hat RP_{\theta\theta}\hat R^\top)_{zz},\ \sigma_{EV,\psi\min}^2\big)
+T_B^F=F\,T_I^O\,T_B^I,\quad J_B=\big[-\hat R[\ell_B]_\times\ \ I_3\big],\quad \Sigma_p=\mathrm{floor}\big(R_z(\psi_F)J_BP_{\theta p}J_B^\top R_z(\psi_F)^\top,\sigma_{EV,\min}^2\big),\quad \Sigma_v=\mathrm{floor}\big(R_z(\psi_F)P_{vv}R_z(\psi_F)^\top,\sigma_{EV,v\min}^2\big),\quad \sigma_\psi^2=\max\big((\hat RP_{\theta\theta}\hat R^\top)_{zz},\ \sigma_{EV,\psi\min}^2\big)
 ```
 
 PX4 coi F là khung cục bộ tại gốc, nên lý tưởng F = f̂. Lệch chưa trả và sai toàn cục PX4 thấy tại xe:
@@ -351,10 +351,10 @@ Phiên bản F mang hai khoá (c, q): c = `reset_counter` (chỉ đổi ở sự
 | Re-entry giữ bản đồ | cổng M12 đạt | F′ = 𝒯₄(F T\_I^O(x̂⁻) T\_I^O(x̂⁺)⁻¹) | (c, q+1) |
 | Xoá bản đồ | cổng M12 trượt | {O}, F, f̂, x̂ giữ nguyên; chỉ làm rỗng bản đồ và neo lại hiệp phương sai | không đổi |
 
-Δψ = ψ̂\_f − ψ\_F; 𝒯₄(·) giữ yaw và tịnh tiến. Ước lượng khoá ENU đại số từ chuỗi vận tốc LIO ({O}) và Doppler ({E}), không cần từ kế:
+Δψ = ψ̂\_f − ψ\_F; 𝒯₄(·) giữ yaw và tịnh tiến. Ước lượng khoá ENU đại số từ chuỗi vận tốc LIO ({O}) và Doppler ({E}), không cần từ kế; chỉ dùng thành phần ngang để vận tốc leo/hạ không kéo yaw về 0 (kiểm số: `ci/scripts/tests/test_spec_numeric.py`):
 
 ```latex
-v_{O,k}=\hat v_k+\hat R_k[\bar\omega_k]_\times\ell_g,\qquad \hat\psi_{lock}=\mathrm{atan2}\Big(\sum_k\big(v_{O,k}\times v_{E,k}\big)_z,\ \sum_k v_{O,k}\cdot v_{E,k}\Big),\qquad \sigma_{\psi,lock}\approx\frac{\sigma_v}{\|v_h\|\sqrt{N_{ind}}}
+v_{O,k}=\hat v_k+\hat R_k[\bar\omega_k]_\times\ell_g,\qquad \hat\psi_{lock}=\mathrm{atan2}\Big(\sum_k\big(\Pi_hv_{O,k}\times\Pi_hv_{E,k}\big)_z,\ \sum_k\Pi_hv_{O,k}\cdot\Pi_hv_{E,k}\Big),\quad\Pi_h=\mathrm{diag}(1,1,0),\qquad \sigma_{\psi,lock}\approx\frac{\sigma_v}{\|v_h\|\sqrt{N_{ind}}}
 ```
 
 ```latex
@@ -454,14 +454,14 @@ t_{now}-t_{last\_imu}>3\,dt_{IMU}\ (15\,\mathrm{ms})\Rightarrow\mathrm{DEGRADED}
 **FAIL — mất cả ba nguồn định vị ngang (ADR-0001, chủ dự án chốt 2026-12-05).** LiDAR, GNSS, OF được hợp nhất **đồng thời** trong T1 (M8, M9): mọi phép đo qua cổng đều vào bộ lọc, trọng số theo hiệp phương sai; nguồn nào không hợp lệ hoặc bị cô lập thì bị loại, các nguồn còn lại tiếp tục. Thiếu một hoặc hai trong ba vẫn phát EV với σ thật. Chỉ khi cả ba cùng mất:
 
 ```latex
-L_{ok}\Leftrightarrow s_k\in\{\mathrm{GOOD},\mathrm{DEGRADED}\}\wedge\text{có gói LiDAR được ACK trong }T_{fail};\quad G_{ok}\Leftrightarrow\text{GNSS\_POS hoặc GNSS\_DOP được nhận trong }T_{fail};\quad F_{ok}\Leftrightarrow V_{of}\text{ đúng trong }T_{fail}
+L_{ok}\Leftrightarrow s_k\in\{\mathrm{GOOD},\mathrm{DEGRADED}\}\wedge\text{có gói LiDAR được ACK trong }T_{fail};\quad G_{ok}\Leftrightarrow\text{có phép đo GNSS vị trí hoặc Doppler được hợp nhất trong }T_{fail};\quad F_{ok}\Leftrightarrow\text{có phép đo OF được hợp nhất trong }T_{fail}
 ```
 
 ```latex
 \mathrm{FAIL}\Leftrightarrow\neg L_{ok}\wedge\neg G_{ok}\wedge\neg F_{ok}\ \text{liên tục }T_{fail}\ \Rightarrow\ \text{ngừng phát EV, phát sự kiện FAIL (health + MCAP + đổ Tầng 2)}
 ```
 
-L\_ok cần cả chất lượng môi trường lẫn phép đo LiDAR thật sự được nhận: s\_k chỉ tả môi trường (M11), nên nếu mọi gói bị NACK thì LiDAR không còn cung cấp định vị dù s\_k vẫn GOOD.
+Một nguồn chỉ được tính là còn khi T1 thật sự hợp nhất phép đo của nó: qua V\_of hoặc cổng GNSS, qua χ² (M9), không bị cô lập (M11) và không ở TIME\_SYNC\_DEGRADED. Chất lượng môi trường s\_k hay V\_of đúng mà mọi phép đo bị loại thì nguồn đó không cung cấp định vị; nếu không đòi điều này, FAIL không bao giờ vào được và cũng có thể thoát FAIL mà không có phép đo nào.
 
 Ngừng EV là có chủ đích: EKF2 mất nguồn ngang và PX4 vào failsafe theo tham số của nó; odom không tự kéo dài EV bằng tích phân IMU. T_fail (TREO) chỉ để lọc một mẫu nhiễu, không phải để kéo dài bay mù.
 

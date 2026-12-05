@@ -30,8 +30,9 @@ Review of the implementation plan against rev 126 found three conflicts:
 4. EV resumes after FAIL (owner, 2026-12-05): once LiDAR, GNSS or optical flow is valid again for
    `t_fail_debounce`, EV is published again with its true covariance and a FAIL_CLEARED event is
    logged. odom does not change F or the counter; PX4 resets to EV on return and bumps its own
-   `xy_reset_counter` (E28). LiDAR counts as available only when ACKed packets arrive within
-   `t_fail_debounce`, not on scene quality alone.
+   `xy_reset_counter` (E28). A source counts as available only when T1 fused one of its
+   measurements within `t_fail_debounce` (ACKed LiDAR packet, gated GNSS or OF update), not on
+   scene quality or sensor validity alone.
 
 ## Open
 - SITL check: whether PX4 leaves its failsafe mode on its own when EV returns (M4).
