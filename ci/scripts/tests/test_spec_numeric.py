@@ -168,5 +168,93 @@ class EvBodyPositionCovariance(unittest.TestCase):
         self.assertGreater(full[1][1] - old_formula_yy, 0.0024)
 
 
+# M9, ToF range from the sensor origin p + R l_S along the beam R R_S^I b_S to flat terrain z_t
+def range_model(p, rot, ls, beam_body, z_t, with_offset=True):
+    beam = matvec(rot, beam_body)
+    c = -beam[2]
+    height = p[2] + (matvec(rot, ls)[2] if with_offset else 0.0) - z_t
+    return height / c
+
+
+def range_ray_plane(p, rot, ls, beam_body, z_t):
+    origin = add(p, matvec(rot, ls))
+    beam = matvec(rot, beam_body)
+    return (z_t - origin[2]) / beam[2]
+
+
+class TofRangeModel(unittest.TestCase):
+    def pitch(self, a):
+        c, s = math.cos(a), math.sin(a)
+        return [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]
+
+    def test_offset_sensor_matches_ray_plane_geometry(self):
+        rng = random.Random(4)
+        for _ in range(2000):
+            rot = exp_so3([rng.uniform(-0.5, 0.5), rng.uniform(-0.5, 0.5), rng.uniform(-3, 3)])
+            p = [rng.uniform(-50, 50), rng.uniform(-50, 50), rng.uniform(1, 30)]
+            ls, z_t = rand_vec(rng, 0.3), rng.uniform(-2, 0.5)
+            d = range_model(p, rot, ls, [0.0, 0.0, -1.0], z_t)
+            self.assertLess(abs(d - range_ray_plane(p, rot, ls, [0.0, 0.0, -1.0], z_t)), 1e-9)
+
+    def test_review_example(self):
+        rot = self.pitch(math.radians(30))
+        d = range_model([0.0, 0.0, 2.0], rot, [0.5, 0.0, 0.0], [0.0, 0.0, -1.0], 0.0)
+        self.assertAlmostEqual(d, 1.75 / math.cos(math.radians(30)), places=12)
+
+    def test_must_fail_imu_height_only(self):
+        rot = self.pitch(math.radians(30))
+        old = range_model([0.0, 0.0, 2.0], rot, [0.5, 0.0, 0.0], [0.0, 0.0, -1.0], 0.0, False)
+        true = range_ray_plane([0.0, 0.0, 2.0], rot, [0.5, 0.0, 0.0], [0.0, 0.0, -1.0], 0.0)
+        self.assertGreater(abs(old - true), 0.28)
+
+
+# M9, terrain reset of the covariance row and column of z_t
+def terrain_reset(cov, idx, var):
+    out = [row[:] for row in cov]
+    for j in range(len(out)):
+        out[idx][j] = 0.0
+        out[j][idx] = 0.0
+    out[idx][idx] = var
+    return out
+
+
+def is_psd_symmetric(m):
+    n = len(m)
+    if any(abs(m[i][j] - m[j][i]) > 1e-15 for i in range(n) for j in range(n)):
+        return False
+    a = [row[:] for row in m]  # Cholesky with tolerance
+    for j in range(n):
+        d = a[j][j] - sum(a[j][k] ** 2 for k in range(j))
+        if d < -1e-12:
+            return False
+        d = math.sqrt(max(d, 0.0))
+        a[j][j] = d
+        for i in range(j + 1, n):
+            a[i][j] = 0.0 if d == 0.0 else (a[i][j] - sum(a[i][k] * a[j][k] for k in range(j))) / d
+    return True
+
+
+class TerrainReset(unittest.TestCase):
+    def random_cov(self, rng, n):
+        g = [[rng.gauss(0, 1) for _ in range(n)] for _ in range(n)]
+        return [[sum(g[i][k] * g[j][k] for k in range(n)) for j in range(n)] for i in range(n)]
+
+    def test_reset_keeps_symmetric_psd_and_variance(self):
+        rng = random.Random(5)
+        for _ in range(200):
+            cov = terrain_reset(self.random_cov(rng, 6), 5, 0.04)
+            self.assertTrue(is_psd_symmetric(cov))
+            self.assertEqual(cov[5][5], 0.04)
+            self.assertTrue(all(cov[5][j] == 0.0 == cov[j][5] for j in range(5)))
+
+    def test_must_fail_row_only_clear(self):
+        cov = self.random_cov(random.Random(6), 6)
+        cov[5][5] = 0.04
+        for j in range(6):
+            cov[5][j] = 0.0  # previous wording: P_zt,. <- 0 after setting the variance
+        self.assertEqual(cov[5][5], 0.0)
+        self.assertFalse(is_psd_symmetric(cov))
+
+
 if __name__ == '__main__':
     unittest.main()

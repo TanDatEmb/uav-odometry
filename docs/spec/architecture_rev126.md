@@ -309,20 +309,20 @@ Phục hồi (không tự phục hồi khi đứng yên hoặc hover):
 \mathrm{RECOVER}\Leftrightarrow\|v_h\|\ge T20\ \wedge\ |\bar\nu_m|\le3\sqrt{\bar S_m/N_{ind}}\ \wedge\ M_{ok}\quad\text{liên tục }2W_m
 ```
 
-**OF và ToF** (R\_S = R R\_S^I; b\_S: trục tia trong khung cảm biến; c là cos góc giữa tia và phương thẳng đứng; z\_of đã bù gyro tại adapter):
+**OF và ToF** (R\_S = R R\_S^I; ℓ\_S là tịnh tiến của T\_S^I, nên độ cao gốc tia là p\_z + (Rℓ\_S)\_z; b\_S: trục tia trong khung cảm biến; c là cos góc giữa tia và phương thẳng đứng; z\_of đã bù gyro tại adapter; kiểm số: `ci/scripts/tests/test_spec_numeric.py`):
 
 ```latex
-z_{of}=\frac{\mathrm{pixel\_flow}-\mathrm{delta\_angle}}{dt},\quad c=-e_z^\top R_Sb_S,\quad d=\frac{p_z-z_t}{c},\quad h_{rng}=d,\quad h_{of}=\frac1d\,\Pi_{of}R_S^\top\big(v+R[\bar\omega]_\times\ell_{of}\big)
+z_{of}=\frac{\mathrm{pixel\_flow}-\mathrm{delta\_angle}}{dt},\quad c=-e_z^\top R_Sb_S,\quad d=\frac{p_z+e_z^\top R\ell_S-z_t}{c},\quad h_{rng}=d,\quad h_{of}=\frac1d\,\Pi_{of}R_S^\top\big(v+R[\bar\omega]_\times\ell_{of}\big)
 ```
 
 ```latex
 \frac{\partial h_{rng}}{\partial(\delta p_z,\delta z_t)}=\Big(\frac1c,-\frac1c\Big),\qquad V_{rng}\Leftrightarrow d_{\min}\le z_{rng}\le d_{\max}\wedge c\ge c_{\min};\qquad V_{of}\Leftrightarrow V_{rng}\wedge q_{of}\ge q_{\min}\wedge\|z_{of}\|\le f_{\max}
 ```
 
-**Bậc địa hình.** Sau N\_t mẫu ToF liên tiếp bị χ² loại, tính độ cao địa hình suy ra ẽ\_k = p̂\_z − c\_k z\_rng,k; chỉ reset khi các mẫu nhất quán với nhau (tránh nhiễu mặt nước):
+**Bậc địa hình.** Sau N\_t mẫu ToF liên tiếp bị χ² loại, tính độ cao địa hình suy ra z̃\_k = p̂\_z + (R̂ℓ\_S)\_z − c\_k z\_rng,k; chỉ reset khi các mẫu nhất quán với nhau (tránh nhiễu mặt nước):
 
 ```latex
-\mathrm{std}\{\tilde z_k\}\le3\sigma_{rng}\ \wedge\ \big|\overline{\tilde z}-\hat z_t\big|>3\sqrt{P_{zt}+\sigma_{rng}^2}\ \Rightarrow\ \hat z_t\leftarrow\overline{\tilde z},\ P_{zt}\leftarrow\sigma_{rng}^2,\ P_{zt,\cdot}\leftarrow0
+\mathrm{std}\{\tilde z_k\}\le3\sigma_{rng}\ \wedge\ \big|\overline{\tilde z}-\hat z_t\big|>3\sqrt{P_{zt}+\sigma_{rng}^2}\ \Rightarrow\ \hat z_t\leftarrow\overline{\tilde z},\ P_{zt,zt}\leftarrow\sigma_{rng}^2,\ P_{zt,j}=P_{j,zt}\leftarrow0\ (j\ne zt)
 ```
 
 Không nhất quán ⇒ không reset, ToF tiếp tục bị loại; p\_z không bị kéo.
@@ -471,7 +471,7 @@ Ngừng EV là có chủ đích: EKF2 mất nguồn ngang và PX4 vào failsafe 
 L_{ok}\vee G_{ok}\vee F_{ok}\ \text{liên tục }T_{fail}\ \Rightarrow\ \text{phát lại EV với }\sigma\text{ thật, phát sự kiện FAIL\_CLEARED (health + MCAP)}
 ```
 
-Odom không đổi F và không tăng counter khi thoát FAIL; PX4 tự reset vị trí về EV khi EV có lại sau timeout và tăng `xy_reset_counter` của nó (E28, `ev_pos_control.cpp`), M14 theo counter đó. Chỉ OF trở lại thì σ vị trí vẫn lớn như đã lan truyền. Chưa kiểm: PX4 có tự rời chế độ failsafe khi EV có lại hay không (SITL, M4).
+Odom không đổi F và không tăng counter khi thoát FAIL; PX4 tự reset vị trí về EV khi EV có lại sau timeout và tăng `xy_reset_counter` của nó (E28, `ev_pos_control.cpp`); M14 coi đó là reset của PX4 về cùng F. Chỉ OF trở lại thì σ vị trí vẫn lớn như đã lan truyền. Chưa kiểm: PX4 có tự rời chế độ failsafe khi EV có lại hay không (SITL, M4).
 
 **Phát lại OOSM.** Bộ đệm lưu (x̂, P) mỗi bước IMU và **mọi phép đo** trong T\_rep (200 mục ở 200 Hz):
 
@@ -485,13 +485,14 @@ t\_event là thời điểm sự kiện khung hoặc xoá bản đồ gần nh�
 
 ### M14. Đồng bộ setpoint với PX4
 
-Đích giữ trong {O} (né vật cản cần toạ độ theo bản đồ). Đổi sang PX4 bằng phiên bản F mới nhất cùng counter mà PX4 đã áp (c\_PX4 = `xy_reset_counter` mới nhất, EKF2 áp reset sau EV \~120–160 ms):
+Đích giữ trong {O} (né vật cản cần toạ độ theo bản đồ). Đổi sang PX4 bằng phiên bản F mà khung cục bộ PX4 đang dùng, F\_PX4. `xy_reset_counter` của PX4 là counter riêng của PX4: nó tăng cả khi odom đổi counter EV lẫn khi PX4 tự reset (EV có lại sau gián đoạn hoặc sau FAIL, E28), nên chỉ so **lần tăng**, không so giá trị với c của odom. Mỗi lần PX4 reset xy, EKF2 đặt vị trí theo mẫu EV nó đang dùng (\~120–160 ms sau khi gửi), nên khung PX4 thành phiên bản F mà mẫu đó mang:
 
 ```latex
-y_{sp}^{PX4}=F_{(c_{PX4},\,q^*)}\,x_{sp}^{O},\qquad q^*=\max\{q:\ (c_{PX4},q)\ \text{tồn tại}\}
+y_{sp}^{PX4}=F_{PX4}\,x_{sp}^{O};\qquad \text{xy\_reset\_counter đổi tại }t_r\ \Rightarrow\ F_{PX4}\leftarrow F_{(c,q)}\text{ của mẫu EV mới nhất có }t_{sample}\le t_r
 ```
 
-- Sự kiện có counter (c+1, q+1) chỉ được dùng khi PX4 báo c\_PX4 = c+1.
+- Sự kiện có counter (c+1, q+1) chỉ được dùng khi PX4 báo một lần tăng `xy_reset_counter` sau khi EV mang c+1 được gửi.
+- PX4 tự reset (không có sự kiện odom): F\_PX4 giữ phiên bản hiện tại, vì EV vẫn ở cùng F.
 - Sự kiện không counter (c, q+1) dùng ngay: khung cục bộ của PX4 không đổi, đích dịch ≤ 3σ\_rel là sửa sai thật; planner replan có giới hạn jerk.
 - Phiên bản F và `map_frame_changed{seq = q}` phát trong cùng một chu kỳ T1.
 
