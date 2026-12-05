@@ -167,7 +167,7 @@ Cấm cầm tay. Không đạt ⇒ công cụ từ chối, báo lý do.
 
 ### M6. Đo LiDAR: điểm – mặt phẳng và vòng lặp IEKF ở T2
 
-T1 gửi T2 prior (T̄, P₆) tại t\_e kèm `scan_id` và lưu bản sao theo `scan_id` (dùng lại ở M8). Kiểm số (Jacobian H\_j bằng sai phân hữu hạn; vòng lặp hội tụ về điểm dừng của chi phí prior + đo với prior lệch, prior chỉ tính một lần): `ci/scripts/tests/test_spec_numeric_m6.py`. Với k điểm bản đồ gần nhất của R q\_j + p: tâm m̄, trị riêng λ₁ ≤ λ₂ ≤ λ₃, vector riêng e₁:
+T1 gửi T2 prior (T̄, P₆) tại t\_e kèm `scan_id` và lưu bản sao theo `scan_id` (dùng lại ở M8). Prior đưa vào tiếp tuyến hiện tại qua J\_r⁻¹ của phần quay (thiếu nó thì với P₆ không đẳng hướng vòng lặp hội tụ sai điểm; P₆ đẳng hướng che lỗi này vì J\_r⁻¹(e)e = e). Kiểm số (Jacobian H\_j bằng sai phân hữu hạn; vòng lặp hội tụ về điểm dừng của chi phí prior + đo với prior lệch, đẳng hướng, không đẳng hướng và có tương quan, prior chỉ tính một lần): `ci/scripts/tests/test_spec_numeric_m6.py`. Với k điểm bản đồ gần nhất của R q\_j + p: tâm m̄, trị riêng λ₁ ≤ λ₂ ≤ λ₃, vector riêng e₁:
 
 ```latex
 n_j=e_1,\ \ d_j=-n_j^\top\bar m,\qquad \Pi_j\Leftrightarrow k\ge5\ \wedge\ \frac{\lambda_1}{\lambda_2}\le\kappa\ \wedge\ \max_i|n_j^\top m_i+d_j|\le\epsilon_\Pi
@@ -180,7 +180,7 @@ r_j(x)=n_j^\top(Rq_j+p)+d_j,\qquad H_j=\big[-n_j^\top\hat R[q_j]_\times\ \ \ n_j
 Cổng inlier theo hiệp phương sai dự đoán; P^{(i)} không co ở vòng 0–1 để giữ vùng hội tụ khi prior lệch (re-entry):
 
 ```latex
-j\in\mathcal I^{(i)}\Leftrightarrow \Pi_j\wedge|r_j^{(i)}|\le3s_j^{(i)},\quad s_j^{(i)2}=H_jP^{(i)}H_j^\top+\sigma_j^2,\quad P^{(0)}=P^{(1)}=P_6,\ \ P^{(i)}=\big(P_6^{-1}+\Lambda^{(i-1)}\big)^{-1}\ (i\ge2)
+j\in\mathcal I^{(i)}\Leftrightarrow \Pi_j\wedge|r_j^{(i)}|\le3s_j^{(i)},\quad s_j^{(i)2}=H_jP^{(i)}H_j^\top+\sigma_j^2,\quad P^{(0)}=P^{(1)}=P_6,\ \ P^{(i)}=\big(J_e^{(i)\top}P_6^{-1}J_e^{(i)}+\Lambda^{(i-1)}\big)^{-1}\ (i\ge2)
 ```
 
 Trọng số Huber (k\_H = 1.345: hiệu suất 95 % khi nhiễu Gauss) và gói thông tin tại T\_lin, **có** trọng số Huber, **không** chứa prior:
@@ -190,7 +190,7 @@ w_j=\min\Big(1,\ \frac{k_H\,\sigma_j}{|r_j|}\Big),\qquad \Lambda=\sum_{j\in\math
 ```
 
 ```latex
-\Delta^{(i)}=-\big(P_6^{-1}+\Lambda^{(i)}\big)^{-1}\Big(\eta^{(i)}+P_6^{-1}\big(\hat\xi^{(i)}\boxminus\bar T\big)\Big),\qquad \hat\xi^{(i+1)}=\hat\xi^{(i)}\boxplus\Delta^{(i)}
+e^{(i)}=\hat\xi^{(i)}\boxminus\bar T,\quad J_e^{(i)}=\mathrm{blockdiag}\big(J_r^{-1}(e_\theta^{(i)}),\,I_3\big),\qquad \Delta^{(i)}=-\big(J_e^{(i)\top}P_6^{-1}J_e^{(i)}+\Lambda^{(i)}\big)^{-1}\Big(\eta^{(i)}+J_e^{(i)\top}P_6^{-1}e^{(i)}\Big),\qquad \hat\xi^{(i+1)}=\hat\xi^{(i)}\boxplus\Delta^{(i)}
 ```
 
 ```latex

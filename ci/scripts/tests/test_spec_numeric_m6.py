@@ -1,7 +1,8 @@
 """Numeric checks for the M6 point-to-plane IEKF of docs/spec/architecture_rev126.md:
 r_j = n_j^T (R q_j + p) + d_j, H_j = [-n_j^T R [q_j]x, n_j^T] over (dtheta, dp) with
 R = R_hat Exp(dtheta); packet (Lambda, eta) without prior; iteration
-Delta = -(P6^-1 + Lambda)^-1 (eta + P6^-1 (xi - T_bar)).
+Delta = -(J_e^T P6^-1 J_e + Lambda)^-1 (eta + J_e^T P6^-1 e), e = xi - T_bar,
+J_e = blockdiag(J_r^-1(e_theta), I).
 Run: python3 -m unittest discover -s ci/scripts/tests"""
 import math
 import random
@@ -17,6 +18,15 @@ def log_so3(r):
     v = [r[2][1] - r[1][2], r[0][2] - r[2][0], r[1][0] - r[0][1]]
     k = 0.5 if th < 1e-9 else th / (2 * math.sin(th))
     return [k * x for x in v]
+
+
+def jr_inv(phi):
+    th = math.sqrt(sum(x * x for x in phi))
+    k = skew(phi)
+    k2 = matmul(k, k)
+    c = 1.0 / 12.0 if th < 1e-6 else 1 / th ** 2 - (1 + math.cos(th)) / (2 * th * math.sin(th))
+    return [[(1.0 if i == j else 0.0) + 0.5 * k[i][j] + c * k2[i][j] for j in range(3)]
+            for i in range(3)]
 
 
 def tr3(a):
@@ -47,7 +57,7 @@ def scene(rng, r_true, p_true, n_pts=240):
     return pts
 
 
-def iekf(pts, r_bar, p_bar, p6_inv, sigma, prior_mult=1.0, iters=20):
+def iekf(pts, r_bar, p_bar, p6_inv, sigma, prior_mult=1.0, iters=30, transport=True):
     rot, p = [row[:] for row in r_bar], p_bar[:]
     for _ in range(iters):
         lam = [[0.0] * 6 for _ in range(6)]
@@ -59,8 +69,19 @@ def iekf(pts, r_bar, p_bar, p6_inv, sigma, prior_mult=1.0, iters=20):
                 for b in range(6):
                     lam[a][b] += h[a] * h[b] / sigma ** 2
         e = log_so3(matmul(tr3(r_bar), rot)) + sub(p, p_bar)
-        a_mat = [[prior_mult * p6_inv[i][j] + lam[i][j] for j in range(6)] for i in range(6)]
-        g = [eta[i] + prior_mult * sum(p6_inv[i][j] * e[j] for j in range(6)) for i in range(6)]
+        je = [[0.0] * 6 for _ in range(6)]
+        jr = jr_inv(e[:3]) if transport else [[1.0 if i == j else 0.0 for j in range(3)]
+                                              for i in range(3)]
+        for i in range(3):
+            je[3 + i][3 + i] = 1.0
+            for j in range(3):
+                je[i][j] = jr[i][j]
+        pj = [[sum(p6_inv[i][k] * je[k][j] for k in range(6)) for j in range(6)] for i in range(6)]
+        prior_h = [[sum(je[k][i] * pj[k][j] for k in range(6)) for j in range(6)] for i in range(6)]
+        prior_g = [sum(je[k][i] * sum(p6_inv[k][m] * e[m] for m in range(6)) for k in range(6))
+                   for i in range(6)]
+        a_mat = [[prior_mult * prior_h[i][j] + lam[i][j] for j in range(6)] for i in range(6)]
+        g = [eta[i] + prior_mult * prior_g[i] for i in range(6)]
         delta = [-x for x in matvec6(inv(a_mat), g)]
         rot, p = matmul(rot, exp_so3(delta[:3])), add(p, delta[3:])
         if math.sqrt(sum(x * x for x in delta)) < 1e-13:
@@ -125,6 +146,32 @@ class RegistrationIekf(unittest.TestCase):
         self.assertLess(max(abs(x) for x in g) / max(abs(x) for x in g0), 1e-6)
         moved = norm6(log_so3(matmul(tr3(self.r_bar), rot)) + sub(p, self.p_bar))
         self.assertGreater(moved, 1e-3)  # the prior offset is really corrected
+
+    def set_prior(self, info):
+        self.p6_inv = info
+
+    def gradient_ratio(self, **kw):
+        rot, p = iekf(self.pts, self.r_bar, self.p_bar, self.p6_inv, self.sigma, **kw)
+        g = objective_gradient(rot, p, *self.args())
+        g0 = objective_gradient(self.r_bar, self.p_bar, *self.args())
+        return max(abs(x) for x in g) / max(abs(x) for x in g0)
+
+    def test_anisotropic_and_correlated_priors(self):
+        diag = [400.0, 100.0, 1600.0, 25.0, 25.0, 25.0]
+        self.set_prior([[diag[i] if i == j else 0.0 for j in range(6)] for i in range(6)])
+        self.assertLess(self.gradient_ratio(), 1e-6)
+        rng = random.Random(21)
+        for _ in range(5):
+            g = [[rng.gauss(0, 1) for _ in range(6)] for _ in range(6)]
+            info = [[sum(g[i][k] * g[j][k] for k in range(6)) * 30 + (50.0 if i == j else 0.0)
+                     for j in range(6)] for i in range(6)]
+            self.set_prior(info)
+            self.assertLess(self.gradient_ratio(), 1e-6)
+
+    def test_must_fail_prior_without_inverse_right_jacobian(self):
+        diag = [400.0, 100.0, 1600.0, 25.0, 25.0, 25.0]
+        self.set_prior([[diag[i] if i == j else 0.0 for j in range(6)] for i in range(6)])
+        self.assertGreater(self.gradient_ratio(transport=False), 1e-4)
 
     def test_must_fail_duplicated_prior(self):
         rot, p = iekf(self.pts, self.r_bar, self.p_bar, self.p6_inv, self.sigma, prior_mult=2.0)
