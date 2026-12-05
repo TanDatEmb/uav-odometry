@@ -2,8 +2,9 @@
 """Validate docs/icd against its schema and block ICD changes without an accepted ADR (rule 00).
 
 A change needs an ADR file added or modified in the same diff with `Status: Accepted` when it
-changes or removes a DUYET parameter, or changes, adds or removes a topic. Adding TREO parameters
-or editing TREO values does not. Creating an ICD file for the first time does not.
+adds, changes or removes a DUYET parameter, promotes a TREO parameter to DUYET (or demotes one),
+or changes, adds or removes a topic. Adding TREO parameters or editing TREO values does not.
+Creating an ICD file for the first time does not.
 """
 import argparse
 import json
@@ -41,15 +42,19 @@ def schema_errors(root: pathlib.Path):
 
 def guarded_changes(old_params, new_params, old_topics, new_topics):
     if old_params is not None:
+        old = {p['name']: p for p in old_params['params']}
         new = {p['name']: p for p in new_params['params']}
-        for p in old_params['params']:
-            if p['status'] != 'DUYET':
-                continue
-            q = new.get(p['name'])
-            if q is None:
-                yield f'DUYET parameter removed: {p["name"]}'
-            elif (q['value'], q['status'], q['unit']) != (p['value'], p['status'], p['unit']):
-                yield f'DUYET parameter changed: {p["name"]}'
+        for name, p in old.items():
+            if p['status'] == 'DUYET' and name not in new:
+                yield f'DUYET parameter removed: {name}'
+        for name, q in new.items():
+            p = old.get(name)
+            if p is None:
+                if q['status'] == 'DUYET':
+                    yield f'DUYET parameter added: {name}'
+            elif 'DUYET' in (p['status'], q['status']) and (
+                    (q['value'], q['status'], q['unit']) != (p['value'], p['status'], p['unit'])):
+                yield f'DUYET parameter promoted, demoted or changed: {name}'
     if old_topics is not None:
         old = {t['name']: t for t in old_topics['topics']}
         new = {t['name']: t for t in new_topics['topics']}

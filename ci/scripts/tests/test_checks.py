@@ -119,6 +119,30 @@ class IcdAndAdr(TempRepo):
         self.commit('tune treo')
         self.assertEqual(run('check_icd_and_adr.py', self.root, '--base', 'main').returncode, 0)
 
+    def test_must_fail_promote_treo_to_duyet_without_adr(self):
+        self.edit_params('{name: s_max, value: 4.0, unit: "1", status: TREO,',
+                         '{name: s_max, value: 4.0, unit: "1", status: DUYET,')
+        self.commit('promote s_max')
+        result = run('check_icd_and_adr.py', self.root, '--base', 'main')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('s_max', result.stdout)
+
+    def test_must_fail_add_duyet_without_adr(self):
+        path = self.root / 'docs/icd/params_m15.yaml'
+        path.write_text(path.read_text() + '  - {name: new_gate, value: 1.0, unit: m, '
+                        'status: DUYET, section: M9}\n')
+        self.commit('add duyet')
+        result = run('check_icd_and_adr.py', self.root, '--base', 'main')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('new_gate', result.stdout)
+
+    def test_add_treo_passes(self):
+        path = self.root / 'docs/icd/params_m15.yaml'
+        path.write_text(path.read_text() + '  - {name: new_gate, value: null, unit: m, '
+                        'status: TREO, section: M9}\n')
+        self.commit('add treo')
+        self.assertEqual(run('check_icd_and_adr.py', self.root, '--base', 'main').returncode, 0)
+
     def test_must_fail_duyet_without_value(self):
         self.edit_params('value: 1.345,', 'value: null,')
         write(self.root, 'docs/adr/ADR-0009-x.md', '- Status: Accepted\n')
