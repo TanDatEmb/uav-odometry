@@ -501,11 +501,11 @@ t\_event là thời điểm sự kiện khung hoặc xoá bản đồ gần nh�
 Đích giữ trong {O} (né vật cản cần toạ độ theo bản đồ). Đổi sang PX4 bằng phiên bản F mà khung cục bộ PX4 đang dùng, F\_PX4. `xy_reset_counter` của PX4 là counter riêng của PX4: nó tăng cả khi odom đổi counter EV lẫn khi PX4 tự reset (EV có lại sau gián đoạn hoặc sau FAIL, E28), nên chỉ so **lần tăng**, không so giá trị với c của odom. Mỗi lần PX4 reset xy, EKF2 đặt vị trí theo mẫu EV nó đang dùng (\~120–160 ms sau khi gửi). Odom không biết chính xác mẫu nào được dùng, nên các sự kiện có counter được **xếp hàng**: tối đa một sự kiện có counter đang chờ xác nhận, sự kiện sau chỉ phát khi đã thấy lần tăng ứng với sự kiện trước. Như vậy mỗi lần tăng ứng với đúng một ứng viên, không cần ghép theo thời gian (hai sự kiện trong 150 ms sẽ ghép nhầm; mô phỏng: `ci/scripts/tests/test_spec_m14_sync.py`):
 
 ```latex
-y_{sp}^{PX4}=F_{PX4}\,x_{sp}^{O};\qquad \text{xy\_reset\_counter tăng}\ \Rightarrow\ F_{PX4}\leftarrow\begin{cases}F_{pend}&\text{có sự kiện có counter đang chờ (rồi xoá chờ)}\\ F_{PX4}\ \text{(giữ)}&\text{không có: PX4 tự reset về cùng F}\end{cases}
+y_{sp}^{PX4}=F_{(c_{ack},\,q^*)}\,x_{sp}^{O},\quad q^*=\max\{q:(c_{ack},q)\ \text{tồn tại}\};\qquad \text{xy\_reset\_counter tăng}\ \Rightarrow\ c_{ack}\leftarrow\begin{cases}c_{pend}&\text{có sự kiện có counter đang chờ (rồi xoá chờ)}\\ c_{ack}\ \text{(giữ)}&\text{không có: PX4 tự reset về cùng F}\end{cases}
 ```
 
-- F\_pend là phiên bản (c+1, q+1) đã gửi trong EV mà chưa thấy lần tăng nào sau thời điểm gửi.
-- Giới hạn đã biết: nếu PX4 tự reset theo mẫu cũ đúng trong \~160 ms sau khi gửi c+1, lần tăng đó bị ghép với F\_pend; lần tăng do counter EV ngay sau đó không còn sự kiện chờ nên giữ F\_pend. F\_PX4 sai tối đa một khoảng trễ reset (\~160 ms); planner thấy đích dịch trong khoảng đó.
+- c\_pend là counter c+1 đã gửi trong EV mà chưa thấy lần tăng nào sau thời điểm gửi. F\_PX4 luôn là phiên bản **mới nhất** mang c\_ack, nên sự kiện không counter (c, q+1) xảy ra trong lúc chờ (ví dụ re-entry ngay sau khi gửi c+1) vẫn có hiệu lực sau khi xác nhận, không bị phiên bản đã chờ ghi đè.
+- Giới hạn đã biết: nếu PX4 tự reset theo mẫu cũ đúng trong \~160 ms sau khi gửi c+1, lần tăng đó bị ghép với c\_pend; lần tăng do counter EV ngay sau đó không còn sự kiện chờ nên giữ c\_ack. F\_PX4 sai tối đa một khoảng trễ reset (\~160 ms); planner thấy đích dịch trong khoảng đó.
 - Sự kiện không counter (c, q+1) dùng ngay: khung cục bộ của PX4 không đổi, đích dịch ≤ 3σ\_rel là sửa sai thật; planner replan có giới hạn jerk.
 - Phiên bản F và `map_frame_changed{seq = q}` phát trong cùng một chu kỳ T1.
 
