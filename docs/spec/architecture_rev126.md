@@ -348,7 +348,7 @@ PX4 coi F là khung cục bộ tại gốc, nên lý tưởng F = f̂. Lệch ch
 \varepsilon=(\delta\psi,\delta p)=(\hat\psi_f-\psi_F,\ \hat p_f-p_F),\qquad \|e_{glob}\|\le|\delta\psi|\,\|p_{xy}\|+\|\delta p\|
 ```
 
-Phiên bản F mang hai khoá (c, q): c = `reset_counter` (chỉ đổi ở sự kiện có counter), q = `frame_seq` (tăng ở mọi lần F đổi). Tối đa một sự kiện mỗi chu kỳ T1; c ← (c + 1) mod 256.
+Phiên bản F mang hai khoá (c, q): c = `reset_counter` (chỉ đổi ở sự kiện có counter), q = `frame_seq` (tăng ở mọi lần F đổi). Tối đa một sự kiện mỗi chu kỳ T1; c ← (c + 1) mod 256. Sự kiện có counter tiếp theo chờ tới khi PX4 xác nhận sự kiện có counter trước (M14).
 
 | Sự kiện | Vị từ | Phép đổi | (c, q) |
 | --- | --- | --- | --- |
@@ -498,14 +498,14 @@ t\_event là thời điểm sự kiện khung hoặc xoá bản đồ gần nh�
 
 ### M14. Đồng bộ setpoint với PX4
 
-Đích giữ trong {O} (né vật cản cần toạ độ theo bản đồ). Đổi sang PX4 bằng phiên bản F mà khung cục bộ PX4 đang dùng, F\_PX4. `xy_reset_counter` của PX4 là counter riêng của PX4: nó tăng cả khi odom đổi counter EV lẫn khi PX4 tự reset (EV có lại sau gián đoạn hoặc sau FAIL, E28), nên chỉ so **lần tăng**, không so giá trị với c của odom. Mỗi lần PX4 reset xy, EKF2 đặt vị trí theo mẫu EV nó đang dùng (\~120–160 ms sau khi gửi), nên khung PX4 thành phiên bản F mà mẫu đó mang:
+Đích giữ trong {O} (né vật cản cần toạ độ theo bản đồ). Đổi sang PX4 bằng phiên bản F mà khung cục bộ PX4 đang dùng, F\_PX4. `xy_reset_counter` của PX4 là counter riêng của PX4: nó tăng cả khi odom đổi counter EV lẫn khi PX4 tự reset (EV có lại sau gián đoạn hoặc sau FAIL, E28), nên chỉ so **lần tăng**, không so giá trị với c của odom. Mỗi lần PX4 reset xy, EKF2 đặt vị trí theo mẫu EV nó đang dùng (\~120–160 ms sau khi gửi). Odom không biết chính xác mẫu nào được dùng, nên các sự kiện có counter được **xếp hàng**: tối đa một sự kiện có counter đang chờ xác nhận, sự kiện sau chỉ phát khi đã thấy lần tăng ứng với sự kiện trước. Như vậy mỗi lần tăng ứng với đúng một ứng viên, không cần ghép theo thời gian (hai sự kiện trong 150 ms sẽ ghép nhầm; mô phỏng: `ci/scripts/tests/test_spec_m14_sync.py`):
 
 ```latex
-y_{sp}^{PX4}=F_{PX4}\,x_{sp}^{O};\qquad \text{xy\_reset\_counter đổi tại }t_r\ \Rightarrow\ F_{PX4}\leftarrow F_{(c,q)}\text{ của mẫu EV mới nhất có }t_{sample}\le t_r
+y_{sp}^{PX4}=F_{PX4}\,x_{sp}^{O};\qquad \text{xy\_reset\_counter tăng}\ \Rightarrow\ F_{PX4}\leftarrow\begin{cases}F_{pend}&\text{có sự kiện có counter đang chờ (rồi xoá chờ)}\\ F_{PX4}\ \text{(giữ)}&\text{không có: PX4 tự reset về cùng F}\end{cases}
 ```
 
-- Sự kiện có counter (c+1, q+1) chỉ được dùng khi PX4 báo một lần tăng `xy_reset_counter` sau khi EV mang c+1 được gửi.
-- PX4 tự reset (không có sự kiện odom): F\_PX4 giữ phiên bản hiện tại, vì EV vẫn ở cùng F.
+- F\_pend là phiên bản (c+1, q+1) đã gửi trong EV mà chưa thấy lần tăng nào sau thời điểm gửi.
+- Giới hạn đã biết: nếu PX4 tự reset theo mẫu cũ đúng trong \~160 ms sau khi gửi c+1, lần tăng đó bị ghép với F\_pend; lần tăng do counter EV ngay sau đó không còn sự kiện chờ nên giữ F\_pend. F\_PX4 sai tối đa một khoảng trễ reset (\~160 ms); planner thấy đích dịch trong khoảng đó.
 - Sự kiện không counter (c, q+1) dùng ngay: khung cục bộ của PX4 không đổi, đích dịch ≤ 3σ\_rel là sửa sai thật; planner replan có giới hạn jerk.
 - Phiên bản F và `map_frame_changed{seq = q}` phát trong cùng một chu kỳ T1.
 
