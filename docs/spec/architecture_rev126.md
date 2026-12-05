@@ -329,10 +329,10 @@ z_{of}=\frac{\mathrm{pixel\_flow}-\mathrm{delta\_angle}}{dt},\quad c=-e_z^\top R
 **Bậc địa hình.** Sau N\_t mẫu ToF liên tiếp bị χ² loại, tính độ cao địa hình suy ra z̃\_k = p̂\_z + (R̂ℓ\_S)\_z − c\_k z\_rng,k; chỉ reset khi các mẫu nhất quán với nhau (tránh nhiễu mặt nước):
 
 ```latex
-\mathrm{std}\{\tilde z_k\}\le3\sigma_{rng}\ \wedge\ \big|\overline{\tilde z}-\hat z_t\big|>3\sqrt{P_{zt}+\sigma_{rng}^2}\ \Rightarrow\ \hat z_t\leftarrow\overline{\tilde z},\ P_{zt,zt}\leftarrow\sigma_{rng}^2,\ P_{zt,j}=P_{j,zt}\leftarrow0\ (j\ne zt)
+\mathrm{std}\{\tilde z_k\}\le3\sigma_{rng}\ \wedge\ \big|\overline{\tilde z}-\hat z_t\big|>3\sqrt{P_{zt}+\sigma_{rng}^2}\ \Rightarrow\ \hat z_t\leftarrow\overline{\tilde z},\quad P_{zt,\cdot}=P_{\cdot,zt}^\top\leftarrow J_tP,\quad P_{zt,zt}\leftarrow J_tPJ_t^\top+\bar c^2\sigma_{rng}^2,\quad J_t=\big[-e_z^\top\hat R\big([\ell_S]_\times+\bar z_{rng}[R_S^Ib_S]_\times\big)\ (\delta\theta),\ \ e_z^\top\ (\delta p),\ \ 0\ (\delta z_t)\big]
 ```
 
-Không nhất quán ⇒ không reset, ToF tiếp tục bị loại; p\_z không bị kéo.
+z̃ suy từ p̂\_z nên mang theo bất định của trạng thái: P mới lan truyền qua J\_t và giữ tương quan chéo. Gán σ²\_rng và xoá tương quan sẽ coi z̃ là mốc tuyệt đối độc lập, và lần cập nhật ToF kế tiếp tự tạo ra độ tin độ cao không có thật (P\_pz,pz = 1 m² tụt còn 0.0008 m²; kiểm số: `ci/scripts/tests/test_spec_m9_terrain_m11_bootstrap.py`). Không nhất quán ⇒ không reset, ToF tiếp tục bị loại; p\_z không bị kéo.
 
 ### M10. Khung f̂, F và EV
 
@@ -421,10 +421,10 @@ Phán quyết từng gói, **không** nằm trong thang trên: T2 bỏ gói khi 
 Chế độ L6 (T1 giữ), n\_ins là số scan đã chèn kể từ khởi tạo hoặc xoá bản đồ:
 
 ```latex
-L6=\begin{cases}\mathrm{BOOTSTRAP}&n_{ins}=0\\ \mathrm{BLIND}&s_k=\mathrm{BLIND}\\ \mathrm{BOOTSTRAP}&1\le n_{ins}<K_{boot}\\ \mathrm{PROBATION}&s_k\succeq\mathrm{DEGRADED}\ \text{lần đầu sau BLIND, tới khi M12 quyết định}\\ \mathrm{MAINTAIN}&s_k\in\{\mathrm{GOOD},\mathrm{DEGRADED}\}\end{cases}\qquad(\text{xét từ trên xuống})
+L6=\begin{cases}\mathrm{BOOTSTRAP}&n_{ins}<K_{boot}\\ \mathrm{BLIND}&s_k=\mathrm{BLIND}\\ \mathrm{PROBATION}&s_k\succeq\mathrm{DEGRADED}\ \text{lần đầu sau BLIND, tới khi M12 quyết định}\\ \mathrm{MAINTAIN}&s_k\in\{\mathrm{GOOD},\mathrm{DEGRADED}\}\end{cases}\qquad(\text{xét từ trên xuống})
 ```
 
-**BOOTSTRAP:** chỉ scan 1 được chèn thẳng theo tư thế T1; scan 2 … K\_boot đăng ký L3 bình thường (cần ACK) nhưng bỏ qua bộ đệm ứng viên. Sau BOOTSTRAP, điểm mới phải tĩnh N\_prom scan liên tiếp mới vào bản đồ. Vật động đã lọt bản đồ: baseline chấp nhận, tiêu chí là trôi nằm trong ngân sách (S06); chỉ bật ray-cast đếm miss khi S06/ENV-B vượt ngân sách trôi.
+**BOOTSTRAP:** chỉ hạt (scan đầu khi n\_ins = 0) được chèn thẳng theo tư thế T1; các scan tới K\_boot đăng ký L3 bình thường (cần ACK) nhưng bỏ qua bộ đệm ứng viên. Trong BOOTSTRAP, scan không được ACK (BLIND, bị bỏ hoặc NACK) ⇒ làm rỗng bản đồ và chèn thẳng scan đó làm hạt mới, n\_ins ← 1: một hạt thưa (dưới 5 điểm lân cận cho mọi mặt phẳng) không thể khoá bản đồ mãi ở BLIND (mô phỏng: `test_spec_m9_terrain_m11_bootstrap.py`). Sau BOOTSTRAP, điểm mới phải tĩnh N\_prom scan liên tiếp mới vào bản đồ. Vật động đã lọt bản đồ: baseline chấp nhận, tiêu chí là trôi nằm trong ngân sách (S06); chỉ bật ray-cast đếm miss khi S06/ENV-B vượt ngân sách trôi.
 
 ### M12. Re-entry
 

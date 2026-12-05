@@ -208,54 +208,6 @@ class TofRangeModel(unittest.TestCase):
         self.assertGreater(abs(old - true), 0.28)
 
 
-# M9, terrain reset of the covariance row and column of z_t
-def terrain_reset(cov, idx, var):
-    out = [row[:] for row in cov]
-    for j in range(len(out)):
-        out[idx][j] = 0.0
-        out[j][idx] = 0.0
-    out[idx][idx] = var
-    return out
-
-
-def is_psd_symmetric(m):
-    n = len(m)
-    if any(abs(m[i][j] - m[j][i]) > 1e-15 for i in range(n) for j in range(n)):
-        return False
-    a = [row[:] for row in m]  # Cholesky with tolerance
-    for j in range(n):
-        d = a[j][j] - sum(a[j][k] ** 2 for k in range(j))
-        if d < -1e-12:
-            return False
-        d = math.sqrt(max(d, 0.0))
-        a[j][j] = d
-        for i in range(j + 1, n):
-            a[i][j] = 0.0 if d == 0.0 else (a[i][j] - sum(a[i][k] * a[j][k] for k in range(j))) / d
-    return True
-
-
-class TerrainReset(unittest.TestCase):
-    def random_cov(self, rng, n):
-        g = [[rng.gauss(0, 1) for _ in range(n)] for _ in range(n)]
-        return [[sum(g[i][k] * g[j][k] for k in range(n)) for j in range(n)] for i in range(n)]
-
-    def test_reset_keeps_symmetric_psd_and_variance(self):
-        rng = random.Random(5)
-        for _ in range(200):
-            cov = terrain_reset(self.random_cov(rng, 6), 5, 0.04)
-            self.assertTrue(is_psd_symmetric(cov))
-            self.assertEqual(cov[5][5], 0.04)
-            self.assertTrue(all(cov[5][j] == 0.0 == cov[j][5] for j in range(5)))
-
-    def test_must_fail_row_only_clear(self):
-        cov = self.random_cov(random.Random(6), 6)
-        cov[5][5] = 0.04
-        for j in range(6):
-            cov[5][j] = 0.0  # previous wording: P_zt,. <- 0 after setting the variance
-        self.assertEqual(cov[5][5], 0.0)
-        self.assertFalse(is_psd_symmetric(cov))
-
-
 # M10, re-entry F' keeps the yaw of Q = F T(x-) T(x+)^-1 and recomputes the translation
 def compose(a, b):
     return (matmul(a[0], b[0]), add(matvec(a[0], b[1]), a[1]))
