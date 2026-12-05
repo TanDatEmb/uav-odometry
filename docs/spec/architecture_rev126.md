@@ -167,7 +167,7 @@ Cấm cầm tay. Không đạt ⇒ công cụ từ chối, báo lý do.
 
 ### M6. Đo LiDAR: điểm – mặt phẳng và vòng lặp IEKF ở T2
 
-T1 gửi T2 prior (T̄, P₆) tại t\_e kèm `scan_id` và lưu bản sao theo `scan_id` (dùng lại ở M8). Với k điểm bản đồ gần nhất của R q\_j + p: tâm m̄, trị riêng λ₁ ≤ λ₂ ≤ λ₃, vector riêng e₁:
+T1 gửi T2 prior (T̄, P₆) tại t\_e kèm `scan_id` và lưu bản sao theo `scan_id` (dùng lại ở M8). Kiểm số (Jacobian H\_j bằng sai phân hữu hạn; vòng lặp hội tụ về điểm dừng của chi phí prior + đo với prior lệch, prior chỉ tính một lần): `ci/scripts/tests/test_spec_numeric_m6.py`. Với k điểm bản đồ gần nhất của R q\_j + p: tâm m̄, trị riêng λ₁ ≤ λ₂ ≤ λ₃, vector riêng e₁:
 
 ```latex
 n_j=e_1,\ \ d_j=-n_j^\top\bar m,\qquad \Pi_j\Leftrightarrow k\ge5\ \wedge\ \frac{\lambda_1}{\lambda_2}\le\kappa\ \wedge\ \max_i|n_j^\top m_i+d_j|\le\epsilon_\Pi
