@@ -297,10 +297,16 @@ h_m=\mathrm{atan2}\big(R^E_{21},R^E_{11}\big),\quad \nu_m=\mathrm{wrapToPi}(z_m-
 M_{ok}\Leftrightarrow\big|\|B\|-B_{WMM}\big|\le3\sigma_B\ \wedge\ |\mathrm{dip}-\mathrm{dip}_{WMM}|\le3\sigma_{dip}\quad(\text{kiểm trước cất cánh; sai ⇒ từ kế ISOLATED từ đầu})
 ```
 
-Trước khi khoá ENU, bỏ cập nhật từ kế nếu P\_ψψ ≤ σ²\_lock (từ kế không được tự kéo σ\_ψ xuống dưới ngưỡng khoá). Phát hiện nhiễu từ bằng trung bình innovation, hiệu chỉnh tương quan (τ\_c: thời gian tương quan của innovation, đo từ log):
+Trước khi khoá ENU, từ kế không được tự kéo σ\_ψ xuống dưới ngưỡng khoá, kể cả bằng chính cập nhật đang xét: với S\_m = H\_m P H\_mᵀ, bỏ cập nhật nếu S\_m ≤ σ²\_lock, nếu không thì nới phương sai đo để hậu nghiệm không xuống dưới σ²\_lock (chỉ kiểm tiên nghiệm thì một cập nhật vẫn vượt, ví dụ 2σ²\_lock và σ²\_m = σ²\_lock cho ⅔σ²\_lock):
 
 ```latex
-\bar\nu_m=\frac1N\sum_{k\in W_m}\nu_{m,k},\quad N_{ind}=\frac{W_m}{\tau_c},\qquad \mathrm{ISOLATED}\Leftrightarrow\|v_h\|\ge T20\ \wedge\ |\bar\nu_m|>3\sqrt{\bar S_m/N_{ind}}
+R_m^{eff}=\max\Big(\sigma_m^2,\ \frac{S_m\,\sigma_{lock}^2}{S_m-\sigma_{lock}^2}\Big)\ \Rightarrow\ \frac{S_mR_m^{eff}}{S_m+R_m^{eff}}\ge\sigma_{lock}^2
+```
+
+Phát hiện nhiễu từ bằng trung bình **tròn** của innovation (trung bình số học sau wrapToPi cho +179°, −179° ra 0° thay vì 180°), hiệu chỉnh tương quan (τ\_c: thời gian tương quan của innovation, đo từ log; kiểm số: `ci/scripts/tests/test_spec_numeric.py`):
+
+```latex
+\bar\nu_m=\mathrm{atan2}\Big(\sum_{k\in W_m}\sin\nu_{m,k},\ \sum_{k\in W_m}\cos\nu_{m,k}\Big),\quad N_{ind}=\frac{W_m}{\tau_c},\qquad \mathrm{ISOLATED}\Leftrightarrow\|v_h\|\ge T20\ \wedge\ |\bar\nu_m|>3\sqrt{\bar S_m/N_{ind}}
 ```
 
 Phục hồi (không tự phục hồi khi đứng yên hoặc hover):
@@ -387,7 +393,7 @@ Nếu điều kiện Δv\_max chưa đạt (ví dụ từ kế bị cô lập t�
 \delta p_f'=\delta p_f+R_z(\hat\psi_f)\,\delta p-\big(e_z\times R_z(\hat\psi_f)\hat p\big)\delta\psi_v,\qquad \delta z_t'=\delta z_t-\delta p_z,\qquad \delta b_g',\delta b_a',\delta b_h'\ \text{giữ nguyên}
 ```
 
-Unit test bắt buộc: hiệp phương sai của vị trí toàn cục R\_z(ψ\_f)p + p\_f, vận tốc toàn cục R\_z(ψ\_f)v, yaw thế giới và AGL p\_z − z\_t không đổi (sai ≤ 1e−9). Sau đó neo dương cả vị trí lẫn trục yaw (tránh suy biến P₆⁻¹ ở T2), EV vẫn qua sàn (M10 đầu mục): P′\_pp ← P′\_pp + σ²\_anchor,p I₃; P′\_θθ ← P′\_θθ + σ²\_anchor,ψ (R̂ᵀe\_z)(R̂ᵀe\_z)ᵀ.
+Unit test bắt buộc: hiệp phương sai của vị trí toàn cục R\_z(ψ\_f)p + p\_f, vận tốc toàn cục R\_z(ψ\_f)v, yaw thế giới và AGL p\_z − z\_t không đổi (sai ≤ 1e−9; kiểm số với P ngẫu nhiên có tương quan chéo: `ci/scripts/tests/test_spec_numeric.py`). Sau đó neo dương cả vị trí lẫn trục yaw (tránh suy biến P₆⁻¹ ở T2), EV vẫn qua sàn (M10 đầu mục): P′\_pp ← P′\_pp + σ²\_anchor,p I₃; P′\_θθ ← P′\_θθ + σ²\_anchor,ψ (R̂ᵀe\_z)(R̂ᵀe\_z)ᵀ.
 
 Đẳng thức kiểm: re-entry F′ T\_I^O′ = F T\_I^O (EV liên tục, chỉ sai phần roll/pitch bị 𝒯₄ bỏ); xoá bản đồ không đổi F, T\_I^O.
 
