@@ -128,5 +128,55 @@ class BootstrapReseed(unittest.TestCase):
         self.assertNotEqual(run_bootstrap(['sparse'] + ['good'] * 5, reseed=False)[-1], 'MAINTAIN')
 
 
+# M11/M12, recovery after an outage into an unmapped scene: N_v >= N_blind for T_h while BLIND
+# enters PROBATION; M12 fails to match the old map, clears it, BOOTSTRAP reseeds.
+def run_outage(scans, t_h=3, k_boot=3, valid_return_branch=True):
+    """scans: 'mapped' (matches the old map), 'dark' (no returns), 'new' (returns, unmapped).
+    Returns the L6 mode after each scan; starts in MAINTAIN on the old map."""
+    mode, n_ins, map_scene, valid_run, modes = 'MAINTAIN', k_boot, 'mapped', 0, []
+    for kind in scans:
+        has_returns = kind != 'dark'
+        matches = has_returns and kind == map_scene
+        valid_run = valid_run + 1 if has_returns else 0
+        if mode == 'BOOTSTRAP':
+            if matches:
+                n_ins += 1
+            else:
+                n_ins, map_scene = 1, kind if has_returns else map_scene
+            mode = 'MAINTAIN' if n_ins >= k_boot else 'BOOTSTRAP'
+        elif mode in ('MAINTAIN', 'BLIND'):
+            if matches and mode == 'MAINTAIN':
+                pass
+            elif matches:
+                mode = 'PROBATION'
+            elif valid_return_branch and mode == 'BLIND' and valid_run >= t_h:
+                mode = 'PROBATION'
+            else:
+                mode = 'BLIND'
+        if mode == 'PROBATION':  # M12 decides on this scan
+            if matches:
+                mode = 'MAINTAIN'
+            else:
+                mode, n_ins, map_scene = 'BOOTSTRAP', 1, kind  # clear map, reseed
+        modes.append(mode)
+    return modes
+
+
+class OutageRecovery(unittest.TestCase):
+    def test_outage_into_unmapped_scene_recovers(self):
+        modes = run_outage(['mapped'] * 3 + ['dark'] * 5 + ['new'] * 10)
+        self.assertEqual(modes[-1], 'MAINTAIN')
+        self.assertIn('BOOTSTRAP', modes)
+
+    def test_outage_back_into_mapped_scene_keeps_map(self):
+        modes = run_outage(['mapped'] * 3 + ['dark'] * 5 + ['mapped'] * 3)
+        self.assertEqual(modes[-1], 'MAINTAIN')
+        self.assertNotIn('BOOTSTRAP', modes)
+
+    def test_must_fail_without_valid_return_branch(self):
+        modes = run_outage(['mapped'] * 3 + ['dark'] * 5 + ['new'] * 10, valid_return_branch=False)
+        self.assertEqual(modes[-1], 'BLIND')
+
+
 if __name__ == '__main__':
     unittest.main()

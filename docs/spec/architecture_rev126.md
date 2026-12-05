@@ -421,8 +421,10 @@ Phán quyết từng gói, **không** nằm trong thang trên: T2 bỏ gói khi 
 Chế độ L6 (T1 giữ), n\_ins là số scan đã chèn kể từ khởi tạo hoặc xoá bản đồ:
 
 ```latex
-L6=\begin{cases}\mathrm{BOOTSTRAP}&n_{ins}<K_{boot}\\ \mathrm{BLIND}&s_k=\mathrm{BLIND}\\ \mathrm{PROBATION}&s_k\succeq\mathrm{DEGRADED}\ \text{lần đầu sau BLIND, tới khi M12 quyết định}\\ \mathrm{MAINTAIN}&s_k\in\{\mathrm{GOOD},\mathrm{DEGRADED}\}\end{cases}\qquad(\text{xét từ trên xuống})
+L6=\begin{cases}\mathrm{BOOTSTRAP}&n_{ins}<K_{boot}\\ \mathrm{BLIND}&s_k=\mathrm{BLIND}\\ \mathrm{PROBATION}&\text{sau BLIND: }s_k\succeq\mathrm{DEGRADED}\ \text{lần đầu, hoặc }N_v\ge N_{blind}\ \forall t_j\in[t_k-T_h,t_k];\ \text{tới khi M12 quyết định}\\ \mathrm{MAINTAIN}&s_k\in\{\mathrm{GOOD},\mathrm{DEGRADED}\}\end{cases}\qquad(\text{xét từ trên xuống})
 ```
+
+Nhánh thứ hai của PROBATION tách "LiDAR có lại" khỏi "khớp được bản đồ cũ": sau khi mất LiDAR mà xe đã sang vùng chưa có trong bản đồ, scan có đủ điểm hợp lệ (N\_v, không phụ thuộc bản đồ) nhưng không có inlier (¬Q₁) nên s\_k kẹt BLIND và không gói nào được gửi. Đủ N\_v liên tục T\_h ⇒ PROBATION ⇒ M12 thử khớp với bản đồ cũ; trượt ⇒ xoá bản đồ (M10) ⇒ BOOTSTRAP gieo lại. Không thêm tham số (mô phỏng: `test_spec_m9_terrain_m11_bootstrap.py`).
 
 **BOOTSTRAP:** chỉ hạt (scan đầu khi n\_ins = 0) được chèn thẳng theo tư thế T1; các scan tới K\_boot đăng ký L3 bình thường (cần ACK) nhưng bỏ qua bộ đệm ứng viên. Trong BOOTSTRAP, scan không được ACK (BLIND, bị bỏ hoặc NACK) ⇒ làm rỗng bản đồ và chèn thẳng scan đó làm hạt mới, n\_ins ← 1: một hạt thưa (dưới 5 điểm lân cận cho mọi mặt phẳng) không thể khoá bản đồ mãi ở BLIND (mô phỏng: `test_spec_m9_terrain_m11_bootstrap.py`). Sau BOOTSTRAP, điểm mới phải tĩnh N\_prom scan liên tiếp mới vào bản đồ. Vật động đã lọt bản đồ: baseline chấp nhận, tiêu chí là trôi nằm trong ngân sách (S06); chỉ bật ray-cast đếm miss khi S06/ENV-B vượt ngân sách trôi.
 
