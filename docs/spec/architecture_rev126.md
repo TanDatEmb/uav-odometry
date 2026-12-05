@@ -270,13 +270,14 @@ G_1:\ \big\|\big(z_{gp}(t)-z_{gp}(t-W_1)\big)-\big(\hat h_{gp}(t)-\hat h_{gp}(t-
 ```
 
 ```latex
-G_2:\ \Big\|z_{gp}(t)-z_{gp}(t-W_2)-\int_{t-W_2}^{t}z_{gv}\,d\tau\Big\|\le3\max\big(\sigma_{P3}(W_2),\ \sqrt2\,\bar e_h\big),\qquad W_2=\begin{cases}W_{2,full}&\text{LIO GOOD}\\ \min(W_{2,full},\ t-t_r)&\text{LIO không GOOD}\end{cases}
+G_2:\ \|\Pi_h\Delta_2\|\le3\max\big(\sigma_{P3}(W_2),\sqrt2\,\bar e_h\big)\ \wedge\ |e_z^\top\Delta_2|\le3\max\big(\sigma_{P3}(W_2),\sqrt2\,\bar e_v\big),\quad \Delta_2=z_{gp}(t)-z_{gp}(t-W_2)-\int_{t-W_2}^{t}z_{gv}\,d\tau,\qquad W_2=\begin{cases}W_{2,full}&\text{LIO GOOD}\\ \min(W_{2,full},\ t-t_r)&\text{LIO không GOOD}\end{cases}
 ```
 
 ```latex
 G_3:\ \mathrm{jam}<3\wedge\mathrm{spoof}<3;\qquad \dot m_{\min}=\frac{3\sigma_{P3}}{W_2}\ \ (\text{dốc nhỏ nhất G}_2\text{ bắt được})
 ```
 
+- G₂ kiểm riêng phần ngang và phần đứng, mỗi phần theo sàn của nó: một sàn ngang cho phần dư 3D thì nhiễu độ cao bình thường (ē\_v ≫ ē\_h) làm rơi cả epoch, mất luôn vị trí ngang và Doppler (kiểm số: `test_spec_numeric_gnss_ev.py`).
 - LIO GOOD: sau khi bắt lại chờ đủ W\_2,full lịch sử mới hợp nhất (LIO đang dẫn nên không vội). LIO không GOOD: dùng cửa sổ co giãn, sàn √2·ē\_h. G₁ cần t − t\_r ≥ W₁.
 - Bỏ epoch khi ¬G₁ ∨ ¬G₂; ¬G₃ ⇒ GNSS\_POS, GNSS\_DOP ISOLATED. Bắt lại khi G₁ ∧ G₂ đúng N\_reacq epoch liên tiếp.
 - Lệch cố định (bậc rồi giữ) lọt G₁, G₂ nhưng bị χ² bắt so với trạng thái khi LIO GOOD; khi không có LIO là giới hạn đã khai báo (DR S-WRONGFIX).
@@ -335,10 +336,10 @@ Không nhất quán ⇒ không reset, ToF tiếp tục bị loại; p\_z không 
 
 ### M10. Khung f̂, F và EV
 
-Tư thế EV (đổi ENU/FLU → NED/FRD bằng ma trận cố định M = \[\[0,1,0\],\[1,0,0\],\[0,0,−1\]\]) và hiệp phương sai gửi kèm, có sàn dương bằng kẹp trị riêng. Vị trí phát là gốc thân p + Rℓ\_B (ℓ\_B là tịnh tiến của T\_B^I), nên Σ\_p lan truyền khối 6×6 P\_θp của (δθ, δp) qua J\_B, gồm cả phần do sai tư thế nhân cánh tay đòn (kiểm số và sai phân hữu hạn: `ci/scripts/tests/test_spec_numeric.py`):
+Tư thế EV (đổi ENU/FLU → NED/FRD bằng ma trận cố định M = \[\[0,1,0\],\[1,0,0\],\[0,0,−1\]\]) và hiệp phương sai gửi kèm, có sàn dương bằng kẹp trị riêng. Vị trí phát là gốc thân p + Rℓ\_B (ℓ\_B là tịnh tiến của T\_B^I), nên Σ\_p lan truyền khối 6×6 P\_θp của (δθ, δp) qua J\_B, gồm cả phần do sai tư thế nhân cánh tay đòn (kiểm số và sai phân hữu hạn: `ci/scripts/tests/test_spec_numeric.py`). σ²\_ψ lan truyền qua Jacobian của heading atan2(M₂₁, M₁₁) của tư thế thân phát ra; (R̂P\_θθR̂ᵀ)\_zz chỉ là sai quay quanh trục đứng, khi nghiêng 60° nó nhỏ hơn 4 lần (sai phân hữu hạn: `test_spec_numeric_gnss_ev.py`):
 
 ```latex
-T_B^F=F\,T_I^O\,T_B^I,\quad J_B=\big[-\hat R[\ell_B]_\times\ \ I_3\big],\quad \Sigma_p=\mathrm{floor}\big(R_z(\psi_F)J_BP_{\theta p}J_B^\top R_z(\psi_F)^\top,\sigma_{EV,\min}^2\big),\quad \Sigma_v=\mathrm{floor}\big(R_z(\psi_F)P_{vv}R_z(\psi_F)^\top,\sigma_{EV,v\min}^2\big),\quad \sigma_\psi^2=\max\big((\hat RP_{\theta\theta}\hat R^\top)_{zz},\ \sigma_{EV,\psi\min}^2\big)
+T_B^F=F\,T_I^O\,T_B^I,\quad J_B=\big[-\hat R[\ell_B]_\times\ \ I_3\big],\quad \Sigma_p=\mathrm{floor}\big(R_z(\psi_F)J_BP_{\theta p}J_B^\top R_z(\psi_F)^\top,\sigma_{EV,\min}^2\big),\quad \Sigma_v=\mathrm{floor}\big(R_z(\psi_F)P_{vv}R_z(\psi_F)^\top,\sigma_{EV,v\min}^2\big),\quad \sigma_\psi^2=\max\big(J_\psi P_{\theta\theta}J_\psi^\top,\ \sigma_{EV,\psi\min}^2\big),\quad J_\psi=-\frac{\big(M_{11}e_2^\top-M_{21}e_1^\top\big)\hat R[R_B^Ie_1]_\times}{M_{11}^2+M_{21}^2},\ M=\hat RR_B^I
 ```
 
 PX4 coi F là khung cục bộ tại gốc, nên lý tưởng F = f̂. Lệch chưa trả và sai toàn cục PX4 thấy tại xe:
