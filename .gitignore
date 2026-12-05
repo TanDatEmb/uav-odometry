@@ -1,0 +1,29 @@
+# Build
+build/
+install/
+log/
+out/
+.cache/
+compile_commands.json
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+
+# Data never committed (manifests + hashes only)
+*.bag
+*.db3
+*.mcap
+*.ulg
+*.pcd
+datasets/data/
+
+# Machine-specific calibration
+body_mask_*.yaml
+!docs/**/body_mask_*.yaml
+
+# Editors
+.vscode/
+.idea/
+*.swp
