@@ -143,10 +143,10 @@ q_j=\big(T_I^O(t_e)\big)^{-1}\,T_I^O(t_j)\,T_L^I\,p_j^L,\qquad \|e_j\|\le\big(\|
 
 ### M5. Nhiễu điểm và mặt nạ thân
 
-Phương sai điểm theo pháp tuyến n\_j (khung {O}) của mặt phẳng khớp; hướng tia đưa về {O} trước khi nhân:
+Phương sai điểm theo pháp tuyến n\_j (khung {O}) của mặt phẳng khớp; hướng tia đưa về {O} bằng **cùng tư thế nội suy tại t\_j** như khi khử méo (M4), không dùng tư thế cuối scan R̂ (quay 0.5 rad trong scan thì c\_j sai từ cos 0.5 thành 1, điểm ở 100 m bị đánh trọng số quá ~40 lần; kiểm số: `ci/scripts/tests/test_spec_numeric_gnss_ev.py`):
 
 ```latex
-c_j=n_j^\top\hat R\,R_L^I\,u_j,\qquad \sigma_j^2=\sigma_{range}^2c_j^2+r_j^2\big(\sigma_{ang}^2+\theta_{vib}^2\big)\big(1-c_j^2\big)+\sigma_{plane}^2
+c_j=n_j^\top R_I^O(t_j)\,R_L^I\,u_j,\qquad \sigma_j^2=\sigma_{range}^2c_j^2+r_j^2\big(\sigma_{ang}^2+\theta_{vib}^2\big)\big(1-c_j^2\big)+\sigma_{plane}^2
 ```
 
 σ\_plane là độ dày mặt phẳng bản đồ (từ λ₁ của PCA, M6); θ\_vib đo từ phổ rung.
@@ -336,10 +336,10 @@ Không nhất quán ⇒ không reset, ToF tiếp tục bị loại; p\_z không 
 
 ### M10. Khung f̂, F và EV
 
-Tư thế EV (đổi ENU/FLU → NED/FRD bằng ma trận cố định M = \[\[0,1,0\],\[1,0,0\],\[0,0,−1\]\]) và hiệp phương sai gửi kèm, có sàn dương bằng kẹp trị riêng. Vị trí phát là gốc thân p + Rℓ\_B (ℓ\_B là tịnh tiến của T\_B^I), nên Σ\_p lan truyền khối 6×6 P\_θp của (δθ, δp) qua J\_B, gồm cả phần do sai tư thế nhân cánh tay đòn (kiểm số và sai phân hữu hạn: `ci/scripts/tests/test_spec_numeric.py`). σ²\_ψ lan truyền qua Jacobian của heading atan2(M₂₁, M₁₁) của tư thế thân phát ra; (R̂P\_θθR̂ᵀ)\_zz chỉ là sai quay quanh trục đứng, khi nghiêng 60° nó nhỏ hơn 4 lần (sai phân hữu hạn: `test_spec_numeric_gnss_ev.py`):
+Tư thế EV (đổi ENU/FLU → NED/FRD bằng ma trận cố định M = \[\[0,1,0\],\[1,0,0\],\[0,0,−1\]\]) và hiệp phương sai gửi kèm, có sàn dương bằng kẹp trị riêng. Vị trí phát là gốc thân p + Rℓ\_B (ℓ\_B là tịnh tiến của T\_B^I), nên Σ\_p lan truyền khối 6×6 P\_θp của (δθ, δp) qua J\_B, gồm cả phần do sai tư thế nhân cánh tay đòn (kiểm số và sai phân hữu hạn: `ci/scripts/tests/test_spec_numeric.py`). Vận tốc phát là vận tốc gốc thân, cùng dạng với h\_gv của M9, nên Σ\_v lan truyền các khối (δθ, δv, δb\_g) và tương quan chéo của chúng qua J\_Bv (sai phân hữu hạn: `test_spec_numeric_gnss_ev.py`). σ²\_ψ lan truyền qua Jacobian của heading atan2(M₂₁, M₁₁) của tư thế thân phát ra; (R̂P\_θθR̂ᵀ)\_zz chỉ là sai quay quanh trục đứng, khi nghiêng 60° nó nhỏ hơn 4 lần (sai phân hữu hạn: `test_spec_numeric_gnss_ev.py`):
 
 ```latex
-T_B^F=F\,T_I^O\,T_B^I,\quad J_B=\big[-\hat R[\ell_B]_\times\ \ I_3\big],\quad \Sigma_p=\mathrm{floor}\big(R_z(\psi_F)J_BP_{\theta p}J_B^\top R_z(\psi_F)^\top,\sigma_{EV,\min}^2\big),\quad \Sigma_v=\mathrm{floor}\big(R_z(\psi_F)P_{vv}R_z(\psi_F)^\top,\sigma_{EV,v\min}^2\big),\quad \sigma_\psi^2=\max\big(J_\psi P_{\theta\theta}J_\psi^\top,\ \sigma_{EV,\psi\min}^2\big),\quad J_\psi=-\frac{\big(M_{11}e_2^\top-M_{21}e_1^\top\big)\hat R[R_B^Ie_1]_\times}{M_{11}^2+M_{21}^2},\ M=\hat RR_B^I
+T_B^F=F\,T_I^O\,T_B^I,\quad J_B=\big[-\hat R[\ell_B]_\times\ \ I_3\big],\quad \Sigma_p=\mathrm{floor}\big(R_z(\psi_F)J_BP_{\theta p}J_B^\top R_z(\psi_F)^\top,\sigma_{EV,\min}^2\big),\quad v_{EV}=R_z(\psi_F)\big(\hat v+\hat R[\bar\omega]_\times\ell_B\big),\quad J_{Bv}=\big[-\hat R\big[[\bar\omega]_\times\ell_B\big]_\times\ (\delta\theta),\ \ I_3\ (\delta v),\ \ \hat R[\ell_B]_\times\ (\delta b_g)\big],\quad \Sigma_v=\mathrm{floor}\big(R_z(\psi_F)J_{Bv}P_{\theta vb_g}J_{Bv}^\top R_z(\psi_F)^\top,\sigma_{EV,v\min}^2\big),\quad \sigma_\psi^2=\max\big(J_\psi P_{\theta\theta}J_\psi^\top,\ \sigma_{EV,\psi\min}^2\big),\quad J_\psi=-\frac{\big(M_{11}e_2^\top-M_{21}e_1^\top\big)\hat R[R_B^Ie_1]_\times}{M_{11}^2+M_{21}^2},\ M=\hat RR_B^I
 ```
 
 PX4 coi F là khung cục bộ tại gốc, nên lý tưởng F = f̂. Lệch chưa trả và sai toàn cục PX4 thấy tại xe:
