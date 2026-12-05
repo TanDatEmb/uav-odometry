@@ -348,10 +348,16 @@ Phiên bản F mang hai khoá (c, q): c = `reset_counter` (chỉ đổi ở sự
 | Khoá ENU (ước lượng) | L\_ok trong W\_lock (dưới bảng) | ψ̂\_f ← ψ̂\_lock; p̂\_f chỉnh để giữ vị trí toàn cục; P\_ψψ ← σ²\_ψ,lock, xoá tương quan chéo | F chưa đổi |
 | Khoá ENU (áp F′) | 2‖v\_h‖ sin(\|Δψ\|/2) ≤ Δv\_max | ψ\_F′ = ψ̂\_f, p\_F′ = R\_z(Δψ) p\_F (xoay quanh gốc F, một bước) | (c+1, q+1) |
 | Trên mặt đất | landed = 1 ∧ ‖ε‖ > 0 | F′ = f̂ | (c+1, q+1) |
-| Re-entry giữ bản đồ | cổng M12 đạt | F′ = 𝒯₄(F T\_I^O(x̂⁻) T\_I^O(x̂⁺)⁻¹) | (c, q+1) |
+| Re-entry giữ bản đồ | cổng M12 đạt | F′ = 𝒯₄(F T\_I^O(x̂⁻) T\_I^O(x̂⁺)⁻¹) (dưới bảng) | (c, q+1) |
 | Xoá bản đồ | cổng M12 trượt | {O}, F, f̂, x̂ giữ nguyên; chỉ làm rỗng bản đồ và neo lại hiệp phương sai | không đổi |
 
-Δψ = ψ̂\_f − ψ\_F; 𝒯₄(·) giữ yaw và tịnh tiến. Ước lượng khoá ENU đại số từ chuỗi vận tốc LIO ({O}) và Doppler ({E}), không cần từ kế; chỉ dùng thành phần ngang để vận tốc leo/hạ không kéo yaw về 0 (kiểm số: `ci/scripts/tests/test_spec_numeric.py`):
+Δψ = ψ̂\_f − ψ\_F. 𝒯₄ giữ yaw của Q = F T\_I^O(x̂⁻) T\_I^O(x̂⁺)⁻¹ rồi **tính lại** tịnh tiến để vị trí gốc thân phát ra không đổi; lấy tịnh tiến của Q sau khi bỏ roll/pitch sẽ làm vị trí nhảy tỉ lệ khoảng cách tới gốc bản đồ (100 m, pitch 1° ⇒ 1.75 m). Roll/pitch của Q không vào F; phần đó hiện ra ở tư thế EV như M12 đã chấp nhận (kiểm số: `ci/scripts/tests/test_spec_numeric.py`):
+
+```latex
+R_{F'}=R_z\big(\mathrm{atan2}(Q_{21},Q_{11})\big),\qquad p_{F'}=\big(F\,T_I^O(\hat x^-)T_B^I\big)_p-R_{F'}\big(T_I^O(\hat x^+)T_B^I\big)_p
+```
+
+Ước lượng khoá ENU đại số từ chuỗi vận tốc LIO ({O}) và Doppler ({E}), không cần từ kế; chỉ dùng thành phần ngang để vận tốc leo/hạ không kéo yaw về 0 (kiểm số: `ci/scripts/tests/test_spec_numeric.py`):
 
 ```latex
 v_{O,k}=\hat v_k+\hat R_k[\bar\omega_k]_\times\ell_g,\qquad \hat\psi_{lock}=\mathrm{atan2}\Big(\sum_k\big(\Pi_hv_{O,k}\times\Pi_hv_{E,k}\big)_z,\ \sum_k\Pi_hv_{O,k}\cdot\Pi_hv_{E,k}\Big),\quad\Pi_h=\mathrm{diag}(1,1,0),\qquad \sigma_{\psi,lock}\approx\frac{\sigma_v}{\|v_h\|\sqrt{N_{ind}}}
@@ -597,7 +603,7 @@ Gói sự cố không bị vòng quay chuyến thường xoá.
 - Trong Orin: `/odom/health_summary` 1–2 Hz: L6, s\_k, health bitmask, p99 T2, o\_ptp, θ̂, N\_r\_lim\_leak, % bể L5, % định mức 10 GB, `log_drop_count`, số gói sự cố.
 - Xuống GCS: gói 1 Hz (health bitmask, L6, s\_k, `log_drop_count`, cờ sự cố). **Đường đi chưa chốt (TREO):** bản tin này không tự có trên liên kết radio; phương án cần kiểm là MAVLink từ Orin qua FC (forwarding) và băng thông radio. File MCAP tải qua Wi-Fi/Ethernet sau khi hạ cánh.
 
-**Hậu kiểm (`odom_tools/log_analyzer`):** báo cáo 1 trang sau chuyến; nạp gói Tầng 2 vào L1 lockstep. Phạm vi (ADR-0001): Tầng 1 ghi đủ `LidarInfoPacket` (Λ, η, T_lin, scan_id, s, Q₁–Q₅; ~3.4 KB/s) nên **T1** phát lại được từ checkpoint 5 s; **T2** chỉ phát lại bit-for-bit từ đầu chuyến hoặc khi có ảnh chụp bản đồ (dung lượng đo ở WP-M0-05). Tái hiện **bit-for-bit chỉ khi cùng binary (commit + cờ biên dịch trong Boot Header) và cùng kiến trúc** (aarch64 Orin); khác kiến trúc (FMA, vector hoá khác) thì so theo dung sai ‖Δx‖ ≤ ε\_replay (TREO).
+**Hậu kiểm (`odom_tools/log_analyzer`):** báo cáo 1 trang sau chuyến; nạp gói Tầng 2 vào L1 lockstep. Phạm vi (ADR-0001): Tầng 1 ghi đủ `LidarInfoPacket` (Λ, η, T_lin, scan_id, s, Q₁–Q₅; ~3.4 KB/s) nên **T1** phát lại được từ checkpoint 5 s. Checkpoint đủ để T1 tái hiện bit-for-bit gồm (x̂, P 27×27, F, L6, s\_k), **cả vòng OOSM** ((x̂, P) mỗi bước IMU và mọi phép đo trong T\_rep, 0.74 MB, M15) và prior T̄, P₆ của mọi scan\_id đang chờ ACK (M8): thiếu chúng thì phép đo trễ qua mốc checkpoint và quyết định STALE bị xử lý khác. Vòng RAM Tầng 2 giữ ~7 checkpoint (~5 MB); thời gian chụp trong T1 đo ở WP-M0-07; **T2** chỉ phát lại bit-for-bit từ đầu chuyến hoặc khi có ảnh chụp bản đồ (dung lượng đo ở WP-M0-05). Tái hiện **bit-for-bit chỉ khi cùng binary (commit + cờ biên dịch trong Boot Header) và cùng kiến trúc** (aarch64 Orin); khác kiến trúc (FMA, vector hoá khác) thì so theo dung sai ‖Δx‖ ≤ ε\_replay (TREO).
 
 ## ICD
 

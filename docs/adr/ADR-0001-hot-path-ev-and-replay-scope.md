@@ -18,7 +18,8 @@ Review of the implementation plan against rev 126 found three conflicts:
 1. T1 pushes the EV message into an SPSC ring; the ROS I/O thread publishes. Added latency at most
    1 ms; EKF2 compensates through `timestamp_sample`.
 2. Tier 1 logs the full `LidarInfoPacket` (Λ, η, T_lin, scan_id, s, Q1–Q5; about 3.4 KB/s).
-   T1 replays bit-for-bit from a checkpoint (same binary and architecture). T2 replays bit-for-bit
+   T1 replays bit-for-bit from a checkpoint (same binary and architecture); the checkpoint holds the
+   OOSM ring and the priors of scans awaiting ACK as well as (x̂, P, F, L6, s_k) (M16). T2 replays bit-for-bit
    only from flight start or from a recorded map snapshot; snapshot size is measured in WP-M0-05.
 3. LiDAR, GNSS and optical flow are fused simultaneously (M8, M9); a missing or isolated source is
    dropped and the others continue. FAIL only when all three are lost for `t_fail_debounce` (TREO,

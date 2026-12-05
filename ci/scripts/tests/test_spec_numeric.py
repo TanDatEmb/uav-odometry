@@ -256,5 +256,58 @@ class TerrainReset(unittest.TestCase):
         self.assertFalse(is_psd_symmetric(cov))
 
 
+# M10, re-entry F' keeps the yaw of Q = F T(x-) T(x+)^-1 and recomputes the translation
+def compose(a, b):
+    return (matmul(a[0], b[0]), add(matvec(a[0], b[1]), a[1]))
+
+
+def inverse(a):
+    rt = [[a[0][j][i] for j in range(3)] for i in range(3)]
+    return (rt, [-x for x in matvec(rt, a[1])])
+
+
+def reentry_frame(f, t_minus, t_plus, t_bi, recompute=True):
+    q = compose(compose(f, t_minus), inverse(t_plus))
+    r_new = rz(math.atan2(q[0][1][0], q[0][0][0]))
+    if not recompute:
+        return (r_new, q[1])
+    p_pub = compose(compose(f, t_minus), t_bi)[1]
+    return (r_new, sub(p_pub, matvec(r_new, compose(t_plus, t_bi)[1])))
+
+
+def published_position(f, t_io, t_bi):
+    return compose(compose(f, t_io), t_bi)[1]
+
+
+class ReentryFrame(unittest.TestCase):
+    def pitch(self, a):
+        c, s = math.cos(a), math.sin(a)
+        return [[c, 0.0, s], [0.0, 1.0, 0.0], [-s, 0.0, c]]
+
+    def test_random_tilted_updates_keep_published_position(self):
+        rng = random.Random(7)
+        for _ in range(2000):
+            f = (rz(rng.uniform(-math.pi, math.pi)), rand_vec(rng, 20))
+            r_minus = rand_rot(rng)
+            t_minus = (r_minus, rand_vec(rng, 200))
+            t_plus = (matmul(r_minus, exp_so3(rand_vec(rng, 0.02))),
+                      add(t_minus[1], rand_vec(rng, 0.3)))
+            t_bi = (exp_so3(rand_vec(rng, 0.1)), rand_vec(rng, 0.3))
+            f_new = reentry_frame(f, t_minus, t_plus, t_bi)
+            jump = norm(sub(published_position(f_new, t_plus, t_bi),
+                            published_position(f, t_minus, t_bi)))
+            self.assertLess(jump, 1e-9)
+            self.assertAlmostEqual(f_new[0][2][2], 1.0, places=12)  # yaw only
+
+    def test_must_fail_projected_translation_jumps(self):
+        eye = exp_so3([0.0, 0.0, 0.0])
+        f, t_bi = (eye, [0.0] * 3), (eye, [0.0] * 3)
+        t_minus = (eye, [100.0, 0.0, 0.0])
+        t_plus = (self.pitch(math.radians(1)), [100.0, 0.0, 0.0])
+        old = reentry_frame(f, t_minus, t_plus, t_bi, recompute=False)
+        jump = norm(sub(published_position(old, t_plus, t_bi), [100.0, 0.0, 0.0]))
+        self.assertAlmostEqual(jump, 1.7453, places=3)
+
+
 if __name__ == '__main__':
     unittest.main()
