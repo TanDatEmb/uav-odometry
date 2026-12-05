@@ -445,11 +445,23 @@ Trong TIME\_SYNC\_DEGRADED: ngừng hợp nhất mọi nguồn từ FC (GNSS, ba
 |o_{ptp}|\le T08,\qquad \hat\tau_{LI}=\arg\max_\tau\ \mathrm{corr}\big(\omega_{scan}(t),\ \omega_{gyro}(t+\tau)\big),\qquad \text{cờ}\Leftrightarrow|\hat\tau_{LI}|>\tau_{LI,\max}
 ```
 
-**Luồng.** T1 chạy theo sự kiện mỗi mẫu IMU (200 Hz), EV hạ xuống 50 Hz từ T1. T2 xử lý mỗi scan (không chờ đuôi IMU vì đã bỏ lọc zero-phase). Watchdog là luồng riêng chạy theo timer đơn điệu, nên bắt được cả ca đứt hẳn IMU:
+**Luồng.** T1 chạy theo sự kiện mỗi mẫu IMU (200 Hz), EV hạ xuống 50 Hz: T1 đẩy bản tin EV vào SPSC, luồng ROS I/O publish (T1 không gọi API ROS; ADR-0001). T2 xử lý mỗi scan (không chờ đuôi IMU vì đã bỏ lọc zero-phase). Watchdog là luồng riêng chạy theo timer đơn điệu, nên bắt được cả ca đứt hẳn IMU:
 
 ```latex
 t_{now}-t_{last\_imu}>3\,dt_{IMU}\ (15\,\mathrm{ms})\Rightarrow\mathrm{DEGRADED},\qquad t_{now}-t_{last\_imu}>100\,\mathrm{ms}\Rightarrow\text{ngừng phát EV}
 ```
+
+**FAIL — mất cả ba nguồn định vị ngang (ADR-0001, chủ dự án chốt 2026-12-05).** LiDAR, GNSS, OF được hợp nhất **đồng thời** trong T1 (M8, M9): mọi phép đo qua cổng đều vào bộ lọc, trọng số theo hiệp phương sai; nguồn nào không hợp lệ hoặc bị cô lập thì bị loại, các nguồn còn lại tiếp tục. Thiếu một hoặc hai trong ba vẫn phát EV với σ thật. Chỉ khi cả ba cùng mất:
+
+```latex
+L_{ok}\Leftrightarrow s_k\in\{\mathrm{GOOD},\mathrm{DEGRADED}\};\quad G_{ok}\Leftrightarrow\text{GNSS\_POS hoặc GNSS\_DOP được nhận trong }T_{fail};\quad F_{ok}\Leftrightarrow V_{of}\text{ đúng trong }T_{fail}
+```
+
+```latex
+\mathrm{FAIL}\Leftrightarrow\neg L_{ok}\wedge\neg G_{ok}\wedge\neg F_{ok}\ \text{liên tục }T_{fail}\ \Rightarrow\ \text{ngừng phát EV, phát sự kiện FAIL (health + MCAP + đổ Tầng 2)}
+```
+
+Ngừng EV là có chủ đích: EKF2 mất nguồn ngang và PX4 vào failsafe theo tham số của nó; odom không tự kéo dài EV bằng tích phân IMU. T_fail (TREO) chỉ để lọc một mẫu nhiễu, không phải để kéo dài bay mù. Có phát lại EV khi một nguồn trở lại sau FAIL hay không: chưa quyết (ADR-0001, mục mở).
 
 **Phát lại OOSM.** Bộ đệm lưu (x̂, P) mỗi bước IMU và **mọi phép đo** trong T\_rep (200 mục ở 200 Hz):
 
@@ -528,6 +540,7 @@ Chỉ duyệt khi giá trị suy ra được từ toán, datasheet hoặc ngân 
 | Cửa sổ Tầng 2; RAM; T\_fsync | 30 s \[−20 s, +10 s\]; ≤ 128 MB; 1–2 s | Chủ dự án chốt; 30 s × \~1.6 MB/s ≈ 50 MB < 128 MB | DUYỆT |
 | CPU T\_log; B₁ Tầng 1 | ≤ 5 % một nhân; ≤ 0.8 MB/s | — | TREO: đo trên Orin ở M0/M5 |
 | T\_stall, N\_ring; ε\_replay | — | — | TREO |
+| T\_fail (lọc nhiễu trước khi FAIL) | — | Chỉ lọc một mẫu nhiễu, không kéo dài bay mù | TREO |
 
 ### M16. Ghi log, hộp đen và giám sát
 
@@ -573,7 +586,7 @@ Gói sự cố không bị vòng quay chuyến thường xoá.
 - Trong Orin: `/odom/health_summary` 1–2 Hz: L6, s\_k, health bitmask, p99 T2, o\_ptp, θ̂, N\_r\_lim\_leak, % bể L5, % định mức 10 GB, `log_drop_count`, số gói sự cố.
 - Xuống GCS: gói 1 Hz (health bitmask, L6, s\_k, `log_drop_count`, cờ sự cố). **Đường đi chưa chốt (TREO):** bản tin này không tự có trên liên kết radio; phương án cần kiểm là MAVLink từ Orin qua FC (forwarding) và băng thông radio. File MCAP tải qua Wi-Fi/Ethernet sau khi hạ cánh.
 
-**Hậu kiểm (`odom_tools/log_analyzer`):** báo cáo 1 trang sau chuyến; nạp gói Tầng 2 vào L1 lockstep. Tái hiện **bit-for-bit chỉ khi cùng binary (commit + cờ biên dịch trong Boot Header) và cùng kiến trúc** (aarch64 Orin); khác kiến trúc (FMA, vector hoá khác) thì so theo dung sai ‖Δx‖ ≤ ε\_replay (TREO).
+**Hậu kiểm (`odom_tools/log_analyzer`):** báo cáo 1 trang sau chuyến; nạp gói Tầng 2 vào L1 lockstep. Phạm vi (ADR-0001): Tầng 1 ghi đủ `LidarInfoPacket` (Λ, η, T_lin, scan_id, s, Q₁–Q₅; ~3.4 KB/s) nên **T1** phát lại được từ checkpoint 5 s; **T2** chỉ phát lại bit-for-bit từ đầu chuyến hoặc khi có ảnh chụp bản đồ (dung lượng đo ở WP-M0-05). Tái hiện **bit-for-bit chỉ khi cùng binary (commit + cờ biên dịch trong Boot Header) và cùng kiến trúc** (aarch64 Orin); khác kiến trúc (FMA, vector hoá khác) thì so theo dung sai ‖Δx‖ ≤ ε\_replay (TREO).
 
 ## ICD
 
@@ -781,10 +794,10 @@ Tám môi trường lấy từ envelope của dự án; mỗi kịch bản ghép
 | --- | --- | --- | --- | --- | --- |
 | S19 | B, E | Mưa / bụi / kính bẩn | 5 m/s | Tag 𝒢 loại đúng; trôi trong ngân sách | M3 |
 | S20 | B | Cơ động gắt, bão hoà IMU (O6) | 10–20 m/s | Không bias giả; lan truyền ổn định | M3 |
-| S21 | bất kỳ | Mất đồng thời GNSS + LiDAR | 5 m/s | Phát FAIL trước khi trôi vượt ngưỡng (QĐ-13) | M4 |
+| S21 | bất kỳ | (a) Mất GNSS + LiDAR, còn OF; (b) mất cả GNSS + LiDAR + OF | 5 m/s | (a) EV liên tục, σ phồng thật; (b) FAIL sau T_fail, ngừng EV, sự kiện ghi đủ, PX4 failsafe (M13) | M4 |
 | S22 | B | Đứt UDP Livox (mất gói, mất hẳn) | 10 m/s | Cờ đứt UDP, scan được đánh dấu; T1 tiếp tục; không reset ngầm | M4 |
 | S23 | A, B | Từ kế bị cô lập từ đầu (WMM), \|Δψ\| > 20° khi khoá ENU | 5 m/s | F′ chỉ áp khi Δv ≤ Δv\_max (M10) | M2 |
-| S24 | bất kỳ | CPU 100 % + bóp băng thông / đầy định mức đĩa + kill -9 tiến trình | đang bay (HIL) | EV không gián đoạn; trễ T1/T2 trong ngân sách; log\_drop\_count đúng; file trước mốc sập mở được; gói Tầng 2 chạy lại L1 khớp bit-for-bit (cùng binary, cùng kiến trúc) | M5, HIL |
+| S24 | bất kỳ | CPU 100 % + bóp băng thông / đầy định mức đĩa + kill -9 tiến trình | đang bay (HIL) | EV không gián đoạn; trễ T1/T2 trong ngân sách; log\_drop\_count đúng; file trước mốc sập mở được; gói Tầng 2 chạy lại T1 trên L1 khớp bit-for-bit (cùng binary, cùng kiến trúc) | M5, HIL |
 
 Mỗi kịch bản chạy theo luật số lần chạy (22 seed core-sim lockstep, 5–10 seed SITL gz) và có ca phải trượt tương ứng (§kiểm chứng công cụ). ENV-A…H được dựng thành thế giới gz trong `odom_sim`; dữ liệu thật ghi theo cùng mã môi trường.
 

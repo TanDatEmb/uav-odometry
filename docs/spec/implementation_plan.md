@@ -2,7 +2,7 @@
 
 Bản rút gọn của "Bản chỉ đạo triển khai & vận hành Agent" (chủ dự án duyệt 2026-12-05). Quy tắc
 agent ở `AGENTS.md` và `.agents/`; kiến trúc ở `architecture_rev126.md` (M1–M16). Điểm chưa thống
-nhất giữa bản chỉ đạo và rev 126 ghi ở `docs/adr/ADR-0001-*` (Proposed).
+nhất giữa bản chỉ đạo và rev 126 đã chốt ở `docs/adr/ADR-0001-*` (Accepted).
 
 ## 0. Ghi chú triển khai kèm rev 126
 1. Vòng RAM Tầng 2 (M16) lưu thêm checkpoint (x̂, P 27×27, F, L6, s_k) mỗi 5 s (~6 KB/mốc).
@@ -39,7 +39,7 @@ nhất giữa bản chỉ đạo và rev 126 ghi ở `docs/adr/ADR-0001-*` (Prop
   ScanRegistration + DegeneracyAnalyzer; LocalMap + M8 + LockstepRunner + CI L1.
 - M2 giao diện PX4: FrameTracker (M10), đồng bộ setpoint (M14), odom_ros, mặt nạ thật + CAD.
 - M3 đa nguồn: GnssModel, Baro/Mag/OF/Range, O6, tag 𝒢, FFT rung.
-- M4 mất/có lại LiDAR: LidarMode (M11), nhân bản 27×27 (M12), đứt UDP, FAIL mất kép.
+- M4 mất/có lại LiDAR: LidarMode (M11), nhân bản 27×27 (M12), đứt UDP, FAIL khi mất cả LiDAR + GNSS + OF (ADR-0001).
 - M5 bền vững: OosmBuffer, Watchdog, TSD, τ_LI; health 1 Hz xuống GCS; chốt TREO trên tuning_set,
   đánh giá trên held-out; HIL; mở Bậc 3.
 

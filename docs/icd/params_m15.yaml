@@ -103,3 +103,5 @@ params:
   - {name: tier1_bandwidth_max, value: 0.8, unit: MB/s, status: TREO, section: M16}
   - {name: t_stall, value: null, unit: s, status: TREO, section: M16}
   - {name: eps_replay, value: null, unit: m, status: TREO, section: M16}
+  - {name: t_fail_debounce, value: null, unit: s, status: TREO, section: M13,
+     note: "only filters a single bad sample before FAIL stops EV (ADR-0001)"}
