@@ -1,0 +1,5 @@
+# Held-out set: used only for the final evaluation of a milestone gate. Never opened, replayed or
+# summarised while tuning (AGENTS.md, rule 00). Assignment is fixed before the data is looked at.
+# Each entry: id, env (ENV-A..H), date, platform, duration_s, sha256, ground_truth.
+schema_version: 1
+flights: []

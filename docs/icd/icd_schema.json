@@ -1,0 +1,33 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "uav-odometry ICD files",
+  "$defs": {
+    "param": {
+      "type": "object",
+      "required": ["name", "value", "unit", "status", "section"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^[a-z][a-z0-9_]{1,35}$"},
+        "unit": {"type": "string"},
+        "status": {"enum": ["DUYET", "TREO"]},
+        "section": {"type": "string"},
+        "basis": {"type": "string"},
+        "range": {"type": "array", "minItems": 2, "maxItems": 2}
+      },
+      "if": {"properties": {"status": {"const": "DUYET"}}},
+      "then": {"properties": {"value": {"not": {"type": "null"}}}}
+    },
+    "topic": {
+      "type": "object",
+      "required": ["name", "msg_type", "rate_hz", "qos", "frame_id", "time_domain", "owner_node"],
+      "properties": {
+        "name": {"type": "string", "pattern": "^/[a-z0-9_/]+$"},
+        "time_domain": {"enum": ["ptp", "px4", "core"]}
+      }
+    }
+  },
+  "type": "object",
+  "properties": {
+    "params": {"type": "array", "items": {"$ref": "#/$defs/param"}},
+    "topics": {"type": "array", "items": {"$ref": "#/$defs/topic"}}
+  }
+}

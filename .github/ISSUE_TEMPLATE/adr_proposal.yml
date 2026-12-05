@@ -1,0 +1,25 @@
+name: ADR proposal
+description: Change a DUYET threshold, an ICD row, a topic or a frame convention
+title: "ADR: "
+body:
+  - type: input
+    id: item
+    attributes:
+      label: Item
+      description: Parameter name in params_m15.yaml, ICD row, topic or M section.
+    validations:
+      required: true
+  - type: textarea
+    id: derivation
+    attributes:
+      label: Derivation and data source
+      description: Formula, data set (tuning set only) and numbers.
+    validations:
+      required: true
+  - type: textarea
+    id: consequence
+    attributes:
+      label: Consequence
+      description: What changes in code, tests, scenarios and logs.
+    validations:
+      required: true

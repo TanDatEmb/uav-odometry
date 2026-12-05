@@ -1,0 +1,5 @@
+# Tuning set: the only data allowed for choosing TREO values (M15).
+# Split by whole flight and environment code; a flight is in exactly one set.
+# Each entry: id, env (ENV-A..H), date, platform, duration_s, sha256, ground_truth (rtk_ppk|loop|none).
+schema_version: 1
+flights: []

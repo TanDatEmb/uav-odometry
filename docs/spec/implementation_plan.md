@@ -1,0 +1,49 @@
+# Kế hoạch triển khai uav-odometry (M0 → M5)
+
+Bản rút gọn của "Bản chỉ đạo triển khai & vận hành Agent" (chủ dự án duyệt 2026-12-05). Quy tắc
+agent ở `AGENTS.md` và `.agents/`; kiến trúc ở `architecture_rev126.md` (M1–M16). Điểm chưa thống
+nhất giữa bản chỉ đạo và rev 126 đã chốt ở `docs/adr/ADR-0001-*` (Accepted).
+
+## 0. Ghi chú triển khai kèm rev 126
+1. Vòng RAM Tầng 2 (M16) lưu checkpoint mỗi 5 s: (x̂, P 27×27, F, L6, s_k), vòng OOSM T_rep và prior
+   các scan đang chờ ACK (~0.75 MB/mốc, nội dung đầy đủ ở M16).
+2. (Đã đưa vào M10.) Khi khoá ENU, chỉnh p̂_f giữ vị trí anten (p̂ + R̂ℓ_g), đồng nhất với nhánh
+   khởi tạo.
+3. Hai việc nền đầu M0: đọc mã PX4 1.18 chốt tên trường dấu thời gian của `sensor_gps` (M13);
+   lập manifest `tuning_set.yaml` / `heldout_set.yaml` trước buổi ghi dữ liệu đầu tiên.
+
+## 1. Thông số hạ tầng (đã chốt 2026-12-05)
+| Mục | Giá trị |
+|---|---|
+| Repo | `TanDatEmb/uav-odometry` (public) |
+| CI | GitHub Actions miễn phí; nếu bị chặn do billing thì không chặn dự án, chạy `ci/run_l0.sh` cục bộ |
+| PX4 tham chiếu | fork `TanDatEmb/PX4-Autopilot`, nhánh `uav-odometry/release-1.18` (tạo từ `release/1.18` @ 226db56) |
+| Agent | Nguồn ở `AGENTS.md` + `.agents/{rules,skills}`; `CLAUDE.md` trỏ `@AGENTS.md`; `.claude/skills` là symlink |
+| Review bot | Như collision-prevention: Codex review trên mỗi PR hoặc khi được tag; Rule Bot tự động trên CI |
+
+## 2. Work package M0 (mỗi WP ≤ 3 ngày, một PR)
+| WP | Nội dung | Spec | Phải trượt |
+|---|---|---|---|
+| WP-M0-01 | Repo, AGENTS.md, rules, skills, CI L0, Rule Bot | L0, F8, F11 | `#include <rclcpp/...>` trong `odom_core`; sửa ICD thiếu ADR |
+| WP-M0-02 | Đọc PX4 1.18: trường thời gian `sensor_gps`, `px4_config/1.18/` | M13, M14, F3, F12 | `EKF2_HGT_REF=EV` hoặc `EKF2_EV_DELAY≠0` chặn arm |
+| WP-M0-03 | Kiểu khung/thời gian, Result, ICD structs, SPSC, SeqLock, PerfCounter, gen_params | M1, M2, M15, F1, F8, F10 | trừ `Px4TimeNs - PtpTimeNs` không biên dịch; `new` trong vòng nóng trượt test |
+| WP-M0-04 | `livox_driver` (SDK2 68ae1e1d, PTP, XYZ + cầu, g → m/s² một lần) | L0, ICD, F2, S22 | gói không PTP bị loại; gia tốc theo g bị chặn |
+| WP-M0-05 | Kiểm tách OctVox/HKNN không ROS; toạ độ double/khối; đo kích thước bản đồ | L5, M1, D-b, F10 | sai số > 1 mm ở 20 km |
+| WP-M0-06 | scoring (khớp evo ≤ 1 mm), extrinsic_check, timesync_check | N7 | tiêm sai vượt ngưỡng phải báo TRƯỢT |
+| WP-M0-07 | FlightRecorder M16 (Tầng 1–3, checkpoint 5 s), log_analyzer | M16, F16 | Boot Header hỏng bị từ chối; `kill -9` file trước mốc mở được |
+| WP-M0-08 | body_mask_calib 2D | M5, F5, D-f | đứng yên cạnh tường bị từ chối |
+| WP-M0-09 | odom_sim: ENV-A…H, Mid-360S có offset_time, fault_injector, harness, core_sim | N7, F15 | harness bắt được tiến trình chồng |
+| WP-M0-10 | Manifest tuning/held-out, tổng nghiệm thu Cổng Bậc 2, tag `m0.0` | M15, D-e | — |
+
+## 3. M1 → M5 (mở sau Cổng Bậc 2)
+- M1 lõi LIO: math + FilterState + EsikfEstimator; ScanPreprocessor + BodyMask + ScanUndistort;
+  ScanRegistration + DegeneracyAnalyzer; LocalMap + M8 + LockstepRunner + CI L1.
+- M2 giao diện PX4: FrameTracker (M10), đồng bộ setpoint (M14), odom_ros, mặt nạ thật + CAD.
+- M3 đa nguồn: GnssModel, Baro/Mag/OF/Range, O6, tag 𝒢, FFT rung.
+- M4 mất/có lại LiDAR: LidarMode (M11), nhân bản 27×27 (M12), đứt UDP, FAIL khi mất cả LiDAR + GNSS + OF (ADR-0001).
+- M5 bền vững: OosmBuffer, Watchdog, TSD, τ_LI; health 1 Hz xuống GCS; chốt TREO trên tuning_set,
+  đánh giá trên held-out; HIL; mở Bậc 3.
+
+## 4. CI
+L0 mỗi PR (≤ 10 phút), L1 mỗi PR (≤ 15 phút), L2 hàng đêm hoặc nhãn `ci:l2-sitl`, L3 trước tag mốc.
+Chi tiết ở `AGENTS.md` mục CI.

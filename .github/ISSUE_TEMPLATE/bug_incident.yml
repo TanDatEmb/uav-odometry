@@ -1,0 +1,30 @@
+name: Incident
+description: A defect seen in a log, replay, SITL, HIL or flight
+title: "Incident: "
+body:
+  - type: input
+    id: log
+    attributes:
+      label: Log reference
+      description: MCAP file name or Tier-2 incident package and its SHA256 (attach outside git).
+    validations:
+      required: true
+  - type: textarea
+    id: symptom
+    attributes:
+      label: Symptom
+      description: What was observed, with time and values.
+    validations:
+      required: true
+  - type: textarea
+    id: identity
+    attributes:
+      label: Build identity
+      description: Boot Header commit, dirty flag, compiler flags, architecture, config hashes.
+    validations:
+      required: true
+  - type: textarea
+    id: cause
+    attributes:
+      label: Suspected cause and evidence
+      description: Leave empty if unknown. A fix needs a confirmed cause.

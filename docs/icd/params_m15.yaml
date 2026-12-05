@@ -1,0 +1,107 @@
+# Machine-readable copy of M15 (docs/spec/architecture_rev126.md). Single source for code:
+# ci/scripts/gen_params.py generates odom_core params_generated.hpp from this file.
+# status: DUYET (approved, change needs an accepted ADR) | TREO (placeholder, diagnostic only).
+# value: null means not yet chosen; code must not use a TREO parameter whose value is null.
+schema_version: 1
+spec: docs/spec/architecture_rev126.md
+params:
+  # --- approved -----------------------------------------------------------------------------
+  - {name: chi2_quantile, value: 0.99, unit: "1", status: DUYET, section: M8/M9,
+     basis: "false reject 1 %; 10 Hz gives about 1 packet per 10 s, below eta_nack"}
+  - {name: gate_sigma_multiple, value: 3.0, unit: "1", status: DUYET, section: M6/M12/M15,
+     basis: "Gauss 99.73 % per axis; valid only while Q4 and NEES pass"}
+  - {name: r_min, value: 0.1, unit: m, status: DUYET, section: M4, basis: datasheet}
+  - {name: r_max, value: 100.0, unit: m, status: DUYET, section: M4, basis: datasheet}
+  - {name: sigma_ang, value: 0.15, unit: deg, status: DUYET, section: M5, basis: datasheet}
+  - {name: t08_ptp_max, value: 0.1, unit: ms, status: DUYET, section: M13,
+     basis: "20 m/s x 0.1 ms = 2 mm; 100 m x 5 rad/s x 0.1 ms = 5 cm < 0.26 m"}
+  - {name: t09_timesync_max, value: 5.0, unit: ms, status: DUYET, section: M13,
+     basis: "10 m/s x 5 ms = 0.05 m = localisation budget"}
+  - {name: tsd_jump_enter, value: 5.0, unit: ms, status: DUYET, section: M13, basis: "same as T09"}
+  - {name: t_rep, value: 1.0, unit: s, status: DUYET, section: M13,
+     basis: ">= 6x worst latency; 0.74 MB; about 1-2 ms per replay"}
+  - {name: gnss_jam_spoof_detected, value: 3, unit: enum, status: DUYET, section: M9,
+     basis: "PX4 Detected code"}
+  - {name: gravity_model, value: wgs84_normal, unit: "-", status: DUYET, section: M2,
+     basis: "gamma(phi0, h0); replaces 9.80665"}
+  - {name: iekf_stop_norm, value: 0.01, unit: m, status: DUYET, section: M6,
+     basis: "1/5 of localisation budget, ||(l*dtheta, dp)||"}
+  - {name: lambda_ref, value: 3600.0, unit: m^-2, status: DUYET, section: M7,
+     basis: "(3 / 0.05 m)^2"}
+  - {name: rho_lock, value: 1.0, unit: "1", status: DUYET, section: M7}
+  - {name: huber_k, value: 1.345, unit: "1", status: DUYET, section: M6,
+     basis: "95 % efficiency under Gauss noise"}
+  - {name: huber_consistency_c, value: 0.8214, unit: "1", status: DUYET, section: M6,
+     basis: "E[w z^2] = P(|Z| <= k_H)"}
+  - {name: accel_unit_band, value: 1.0, unit: m/s^2, status: DUYET, section: M15,
+     basis: "||a|| in [gamma - 1, gamma + 1] at rest; tolerates MEMS bias, catches double g scaling"}
+  - {name: h_stand_min, value: 1.5, unit: m, status: DUYET, section: M5,
+     basis: "ground stays outside r_lim for every attitude"}
+  - {name: sigma_anchor_p, value: 1.0e-3, unit: m, status: DUYET, section: M10,
+     basis: "<< 0.05 m; keeps P positive definite"}
+  - {name: sigma_anchor_psi, value: 1.0e-4, unit: rad, status: DUYET, section: M10}
+  - {name: log_quota, value: 10.0, unit: GB, status: DUYET, section: M16, basis: owner}
+  - {name: log_fifo_threshold, value: 8.5, unit: GB, status: DUYET, section: M16, basis: owner}
+  - {name: log_incident_cap, value: 3.0, unit: GB, status: DUYET, section: M16, basis: owner}
+  - {name: tier2_window_before, value: 20.0, unit: s, status: DUYET, section: M16, basis: owner}
+  - {name: tier2_window_after, value: 10.0, unit: s, status: DUYET, section: M16, basis: owner}
+  - {name: tier2_ram_max, value: 128.0, unit: MB, status: DUYET, section: M16,
+     basis: "30 s x 1.6 MB/s = 50 MB"}
+  - {name: t_fsync_max, value: 2.0, unit: s, status: DUYET, section: M16, basis: owner}
+  # --- placeholders -------------------------------------------------------------------------
+  - {name: t20_speed, value: 3.0, unit: m/s, status: TREO, section: M10,
+     note: "formula sigma_v/sigma_psi approved; value needs receiver sigma_v"}
+  - {name: n_blind, value: 25, range: [20, 25], unit: points, status: TREO, section: M11}
+  - {name: s_max, value: 4.0, unit: "1", status: TREO, section: M6}
+  - {name: s_good, value: 2.0, unit: "1", status: TREO, section: M11}
+  - {name: rho_lo, value: 0.1, unit: "1", status: TREO, section: M7}
+  - {name: eta_in, value: 0.6, unit: "1", status: TREO, section: M11}
+  - {name: n_it, value: 4, unit: iterations, status: TREO, section: M6}
+  - {name: t_t2_p99, value: 50.0, unit: ms, status: TREO, section: M13}
+  - {name: plane_kappa, value: 0.1, unit: "1", status: TREO, section: M6}
+  - {name: plane_eps, value: 0.1, unit: m, status: TREO, section: M6}
+  - {name: s_vox, value: null, range: [0.3, 0.5], unit: m, status: TREO, section: M8,
+     note: "d_assoc = s_vox / 2"}
+  - {name: scan_points_target, value: null, range: [2000, 5000], unit: points, status: TREO,
+     section: M4}
+  - {name: t22_basin, value: 0.6, unit: m, status: TREO, section: M12}
+  - {name: tau_z, value: 5.0, unit: s, status: TREO, section: M14}
+  - {name: sigma_p3, value: null, unit: m, status: TREO, section: M9}
+  - {name: w2_full, value: null, range: [5.0, 10.0], unit: s, status: TREO, section: M9}
+  - {name: n_reacq, value: 5, unit: epochs, status: TREO, section: M9}
+  - {name: sigma_b, value: null, unit: gauss, status: TREO, section: M9}
+  - {name: sigma_dip, value: null, unit: deg, status: TREO, section: M9}
+  - {name: sigma_mag_heading, value: 5.0, unit: deg, status: TREO, section: M9}
+  - {name: w_m, value: 5.0, unit: s, status: TREO, section: M9}
+  - {name: tau_c, value: null, unit: s, status: TREO, section: M9}
+  - {name: n_t_terrain, value: null, unit: samples, status: TREO, section: M9}
+  - {name: k_boot, value: null, range: [3, 5], unit: scans, status: TREO, section: M11}
+  - {name: n_prom, value: null, range: [5, 8], unit: scans, status: TREO, section: M11}
+  - {name: dv_max_enu, value: null, unit: m/s, status: TREO, section: M10}
+  - {name: w_lock, value: 5.0, unit: s, status: TREO, section: M10}
+  - {name: sigma_lock, value: null, unit: rad, status: TREO, section: M10}
+  - {name: sigma_ev_min, value: null, unit: m, status: TREO, section: M10,
+     note: ">= EKF2 noise floor (plan rev 7.5)"}
+  - {name: sigma_ev_vmin, value: null, unit: m/s, status: TREO, section: M10}
+  - {name: sigma_ev_psi_min, value: null, unit: rad, status: TREO, section: M10}
+  - {name: t_exit_tsd, value: 5.0, unit: s, status: TREO, section: M13}
+  - {name: tau_li_max, value: 1.0, unit: ms, status: TREO, section: M13}
+  - {name: t06_ack_timeout, value: 40.0, unit: ms, status: TREO, section: M13}
+  - {name: eta_nack, value: 0.10, unit: "1", status: TREO, section: M13}
+  - {name: t_h, value: 1.0, unit: s, status: TREO, section: M11}
+  - {name: t21_eph_origin, value: 3.0, unit: m, status: TREO, section: M10}
+  - {name: k_sat, value: 0.95, unit: "1", status: TREO, section: M3}
+  - {name: still_gyro_max, value: 0.02, unit: rad/s, status: TREO, section: L7}
+  - {name: still_duration, value: 2.0, unit: s, status: TREO, section: L7}
+  - {name: mask_w_c, value: 1.0, unit: s, status: TREO, section: M5}
+  - {name: mask_h_min, value: 0.9, unit: "1", status: TREO, section: M5}
+  - {name: mask_r_lim, value: 1.5, unit: m, status: TREO, section: M5}
+  - {name: mask_dr_veil, value: null, unit: m, status: TREO, section: M5}
+  - {name: mask_theta_exc, value: null, unit: deg, status: TREO, section: M5}
+  - {name: mask_iou_min, value: 0.95, unit: "1", status: TREO, section: M5}
+  - {name: t_log_cpu_max, value: 0.05, unit: "1", status: TREO, section: M16}
+  - {name: tier1_bandwidth_max, value: 0.8, unit: MB/s, status: TREO, section: M16}
+  - {name: t_stall, value: null, unit: s, status: TREO, section: M16}
+  - {name: eps_replay, value: null, unit: m, status: TREO, section: M16}
+  - {name: t_fail_debounce, value: null, unit: s, status: TREO, section: M13,
+     note: "only filters a single bad sample before FAIL stops EV (ADR-0001)"}

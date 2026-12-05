@@ -1,0 +1,20 @@
+name: rule-bot
+# Review tier 1 (hard rules). Tier 2 is the Codex review on the PR (as in collision-prevention):
+# it runs on every PR and when tagged; merge needs no unresolved Codex findings (AGENTS.md rule 5).
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+concurrency:
+  group: rule-bot-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  rules:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - env:
+          PR_TITLE: ${{ github.event.pull_request.title }}
+          HEAD_REF: ${{ github.head_ref }}
+        run: python3 ci/scripts/review_bot.py --base "origin/${{ github.base_ref }}"

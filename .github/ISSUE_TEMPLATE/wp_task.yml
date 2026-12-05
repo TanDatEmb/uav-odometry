@@ -1,0 +1,53 @@
+name: Work package
+description: One work package (WP-Mx-yy) that fits in one pull request
+title: "WP-Mx-yy: "
+body:
+  - type: input
+    id: spec
+    attributes:
+      label: Spec references
+      description: M sections, ICD rows, F/S items, ADR this WP serves.
+    validations:
+      required: true
+  - type: dropdown
+    id: component
+    attributes:
+      label: Component
+      options:
+        - odom_core
+        - livox_driver
+        - odom_ros
+        - odom_tools
+        - odom_sim
+        - px4_config
+        - docs or tooling
+    validations:
+      required: true
+  - type: textarea
+    id: done
+    attributes:
+      label: Completion criteria
+      description: Observable conditions with numbers from M15. If it needs more than one PR, split it.
+    validations:
+      required: true
+  - type: textarea
+    id: mustfail
+    attributes:
+      label: Must-fail case
+      description: The deliberately wrong input that the test must report as FAIL.
+    validations:
+      required: true
+  - type: dropdown
+    id: verify
+    attributes:
+      label: Verification level
+      options:
+        - Unit test
+        - Lockstep replay (L1)
+        - core-sim
+        - Gazebo SITL
+        - HIL or bench
+        - Flight
+        - Review only
+    validations:
+      required: true

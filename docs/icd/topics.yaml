@@ -1,0 +1,48 @@
+# Topic registry (ICD of docs/spec/architecture_rev126.md). Every topic has the seven fields
+# name, msg_type, rate_hz, qos, frame_id, time_domain, owner_node. "TBD" is allowed only with
+# the WP that will fix it in `todo`. PX4 names are confirmed by WP-M0-02 (verified: false until then).
+schema_version: 1
+topics:
+  - {name: /livox/points, msg_type: sensor_msgs/msg/PointCloud2, rate_hz: 10,
+     qos: sensor_data, frame_id: livox_lidar, time_domain: ptp, owner_node: livox_driver,
+     fields: "x y z range azimuth elevation t_ns reflectivity tag flags (no-return kept)"}
+  - {name: /livox/imu, msg_type: sensor_msgs/msg/Imu, rate_hz: 200,
+     qos: sensor_data, frame_id: livox_imu, time_domain: ptp, owner_node: livox_driver,
+     fields: "angular_velocity rad/s, linear_acceleration m/s^2 (converted once from g)"}
+  - {name: /livox/health, msg_type: TBD, rate_hz: 1, qos: reliable, frame_id: none,
+     time_domain: core, owner_node: livox_driver, todo: WP-M0-04}
+  - {name: /odom/lio_quality, msg_type: TBD, rate_hz: 10, qos: reliable, frame_id: F,
+     time_domain: core, owner_node: odom_node, todo: WP-M2-03}
+  - {name: /odom/map_frame_changed, msg_type: TBD, rate_hz: event, qos: reliable_transient_local,
+     frame_id: F, time_domain: core, owner_node: odom_node, todo: WP-M2-03}
+  - {name: /odom/lio_outage_sigma, msg_type: TBD, rate_hz: 10, qos: reliable, frame_id: F,
+     time_domain: core, owner_node: odom_node, todo: WP-M2-03}
+  - {name: /odom/global_sigma, msg_type: TBD, rate_hz: 1, qos: reliable, frame_id: F,
+     time_domain: core, owner_node: odom_node, todo: WP-M2-03}
+  - {name: /odom/enu_state, msg_type: TBD, rate_hz: 1, qos: reliable_transient_local,
+     frame_id: none, time_domain: core, owner_node: odom_node, todo: WP-M2-03}
+  - {name: /odom/health_summary, msg_type: TBD, rate_hz: 2, qos: reliable, frame_id: none,
+     time_domain: core, owner_node: odom_node, todo: WP-M0-07}
+  - {name: /fmu/in/vehicle_visual_odometry, msg_type: px4_msgs/msg/VehicleOdometry, rate_hz: 50,
+     qos: px4_default, frame_id: NED, time_domain: px4, owner_node: odom_node, verified: false}
+  - {name: /fmu/out/vehicle_gps_position, msg_type: px4_msgs/msg/SensorGps, rate_hz: 10,
+     qos: px4_default, frame_id: WGS84, time_domain: px4, owner_node: px4, verified: false}
+  - {name: /fmu/out/vehicle_air_data, msg_type: px4_msgs/msg/VehicleAirData, rate_hz: 20,
+     qos: px4_default, frame_id: none, time_domain: px4, owner_node: px4, verified: false}
+  - {name: /fmu/out/vehicle_magnetometer, msg_type: px4_msgs/msg/VehicleMagnetometer, rate_hz: 15,
+     qos: px4_default, frame_id: FRD, time_domain: px4, owner_node: px4, verified: false}
+  - {name: /fmu/out/vehicle_optical_flow, msg_type: px4_msgs/msg/VehicleOpticalFlow, rate_hz: TBD,
+     qos: px4_default, frame_id: FRD, time_domain: px4, owner_node: px4, verified: false,
+     todo: WP-M0-02}
+  - {name: /fmu/out/distance_sensor, msg_type: px4_msgs/msg/DistanceSensor, rate_hz: TBD,
+     qos: px4_default, frame_id: FRD, time_domain: px4, owner_node: px4, verified: false,
+     todo: WP-M0-02}
+  - {name: /fmu/out/vehicle_land_detected, msg_type: px4_msgs/msg/VehicleLandDetected,
+     rate_hz: event, qos: px4_default, frame_id: none, time_domain: px4, owner_node: px4,
+     verified: false}
+  - {name: /fmu/out/vehicle_local_position, msg_type: px4_msgs/msg/VehicleLocalPosition,
+     rate_hz: 50, qos: px4_default, frame_id: NED, time_domain: px4, owner_node: px4,
+     verified: false}
+  - {name: /fmu/out/timesync_status, msg_type: px4_msgs/msg/TimesyncStatus, rate_hz: TBD,
+     qos: px4_default, frame_id: none, time_domain: px4, owner_node: px4, verified: false,
+     todo: WP-M0-02}
