@@ -27,8 +27,14 @@ Review of the implementation plan against rev 126 found three conflicts:
    Supersedes the wording of QĐ-13 ("LiDAR and GNSS lost ⇒ FAIL"): with optical flow valid, EV
    continues with its true covariance.
 
+4. EV resumes after FAIL (owner, 2026-12-05): once LiDAR, GNSS or optical flow is valid again for
+   `t_fail_debounce`, EV is published again with its true covariance and a FAIL_CLEARED event is
+   logged. odom does not change F or the counter; PX4 resets to EV on return and bumps its own
+   `xy_reset_counter` (E28). LiDAR counts as available only when ACKed packets arrive within
+   `t_fail_debounce`, not on scene quality alone.
+
 ## Open
-- Whether EV may resume after FAIL when a source comes back (PX4 then sees an EV return, E28).
+- SITL check: whether PX4 leaves its failsafe mode on its own when EV returns (M4).
 
 ## Consequences
 - M13 thread text and FAIL predicate, M16 replay scope, S21 split into (a) OF still valid and

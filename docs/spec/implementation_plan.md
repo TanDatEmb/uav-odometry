@@ -6,8 +6,8 @@ nhất giữa bản chỉ đạo và rev 126 đã chốt ở `docs/adr/ADR-0001-
 
 ## 0. Ghi chú triển khai kèm rev 126
 1. Vòng RAM Tầng 2 (M16) lưu thêm checkpoint (x̂, P 27×27, F, L6, s_k) mỗi 5 s (~6 KB/mốc).
-2. Khi khoá ENU, nhánh đầu công thức chỉnh p̂_f (M10) dùng (p̂ + R̂ℓ_g) thay cho p̂, để giữ vị trí
-   anten, đồng nhất với nhánh khởi tạo.
+2. (Đã đưa vào M10.) Khi khoá ENU, chỉnh p̂_f giữ vị trí anten (p̂ + R̂ℓ_g), đồng nhất với nhánh
+   khởi tạo.
 3. Hai việc nền đầu M0: đọc mã PX4 1.18 chốt tên trường dấu thời gian của `sensor_gps` (M13);
    lập manifest `tuning_set.yaml` / `heldout_set.yaml` trước buổi ghi dữ liệu đầu tiên.
 

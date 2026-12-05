@@ -362,7 +362,7 @@ L_{ok}\Leftrightarrow\forall k\in W_{lock}:\ \|v_h\|\ge T20\wedge G_1\wedge G_2\
 ```
 
 ```latex
-\hat p_f^{new}=\hat p_f^{old}+\big(R_z(\hat\psi_f^{old})-R_z(\hat\psi_{lock})\big)\hat p\quad(\text{giữ }R_z(\psi_f)p+p_f);\qquad \text{chưa từng hợp nhất GNSS vị trí: }\ \hat p_f^{new}=z_{gp}-R_z(\hat\psi_{lock})(\hat p+\hat R\ell_g)
+\hat p_f^{new}=\hat p_f^{old}+\big(R_z(\hat\psi_f^{old})-R_z(\hat\psi_{lock})\big)(\hat p+\hat R\ell_g)\quad(\text{giữ vị trí anten }R_z(\psi_f)(p+R\ell_g)+p_f);\qquad \text{chưa từng hợp nhất GNSS vị trí: }\ \hat p_f^{new}=z_{gp}-R_z(\hat\psi_{lock})(\hat p+\hat R\ell_g)
 ```
 
 Nếu điều kiện Δv\_max chưa đạt (ví dụ từ kế bị cô lập từ đầu, |Δψ| > 20°), F′ chờ tới khi xe giảm tốc hoặc hover; trong lúc chờ EV liên tục, `frame_offset` báo ε. Hệ quả khi áp (PX4 không xoay vận tốc, E27/E28):
@@ -454,14 +454,24 @@ t_{now}-t_{last\_imu}>3\,dt_{IMU}\ (15\,\mathrm{ms})\Rightarrow\mathrm{DEGRADED}
 **FAIL — mất cả ba nguồn định vị ngang (ADR-0001, chủ dự án chốt 2026-12-05).** LiDAR, GNSS, OF được hợp nhất **đồng thời** trong T1 (M8, M9): mọi phép đo qua cổng đều vào bộ lọc, trọng số theo hiệp phương sai; nguồn nào không hợp lệ hoặc bị cô lập thì bị loại, các nguồn còn lại tiếp tục. Thiếu một hoặc hai trong ba vẫn phát EV với σ thật. Chỉ khi cả ba cùng mất:
 
 ```latex
-L_{ok}\Leftrightarrow s_k\in\{\mathrm{GOOD},\mathrm{DEGRADED}\};\quad G_{ok}\Leftrightarrow\text{GNSS\_POS hoặc GNSS\_DOP được nhận trong }T_{fail};\quad F_{ok}\Leftrightarrow V_{of}\text{ đúng trong }T_{fail}
+L_{ok}\Leftrightarrow s_k\in\{\mathrm{GOOD},\mathrm{DEGRADED}\}\wedge\text{có gói LiDAR được ACK trong }T_{fail};\quad G_{ok}\Leftrightarrow\text{GNSS\_POS hoặc GNSS\_DOP được nhận trong }T_{fail};\quad F_{ok}\Leftrightarrow V_{of}\text{ đúng trong }T_{fail}
 ```
 
 ```latex
 \mathrm{FAIL}\Leftrightarrow\neg L_{ok}\wedge\neg G_{ok}\wedge\neg F_{ok}\ \text{liên tục }T_{fail}\ \Rightarrow\ \text{ngừng phát EV, phát sự kiện FAIL (health + MCAP + đổ Tầng 2)}
 ```
 
-Ngừng EV là có chủ đích: EKF2 mất nguồn ngang và PX4 vào failsafe theo tham số của nó; odom không tự kéo dài EV bằng tích phân IMU. T_fail (TREO) chỉ để lọc một mẫu nhiễu, không phải để kéo dài bay mù. Có phát lại EV khi một nguồn trở lại sau FAIL hay không: chưa quyết (ADR-0001, mục mở).
+L\_ok cần cả chất lượng môi trường lẫn phép đo LiDAR thật sự được nhận: s\_k chỉ tả môi trường (M11), nên nếu mọi gói bị NACK thì LiDAR không còn cung cấp định vị dù s\_k vẫn GOOD.
+
+Ngừng EV là có chủ đích: EKF2 mất nguồn ngang và PX4 vào failsafe theo tham số của nó; odom không tự kéo dài EV bằng tích phân IMU. T_fail (TREO) chỉ để lọc một mẫu nhiễu, không phải để kéo dài bay mù.
+
+**Thoát FAIL (chủ dự án chốt 2026-12-05: được phát lại).** T1 vẫn lan truyền IMU và vẫn nhận phép đo trong FAIL, chỉ không phát EV:
+
+```latex
+L_{ok}\vee G_{ok}\vee F_{ok}\ \text{liên tục }T_{fail}\ \Rightarrow\ \text{phát lại EV với }\sigma\text{ thật, phát sự kiện FAIL\_CLEARED (health + MCAP)}
+```
+
+Odom không đổi F và không tăng counter khi thoát FAIL; PX4 tự reset vị trí về EV khi EV có lại sau timeout và tăng `xy_reset_counter` của nó (E28, `ev_pos_control.cpp`), M14 theo counter đó. Chỉ OF trở lại thì σ vị trí vẫn lớn như đã lan truyền. Chưa kiểm: PX4 có tự rời chế độ failsafe khi EV có lại hay không (SITL, M4).
 
 **Phát lại OOSM.** Bộ đệm lưu (x̂, P) mỗi bước IMU và **mọi phép đo** trong T\_rep (200 mục ở 200 Hz):
 
@@ -794,7 +804,7 @@ Tám môi trường lấy từ envelope của dự án; mỗi kịch bản ghép
 | --- | --- | --- | --- | --- | --- |
 | S19 | B, E | Mưa / bụi / kính bẩn | 5 m/s | Tag 𝒢 loại đúng; trôi trong ngân sách | M3 |
 | S20 | B | Cơ động gắt, bão hoà IMU (O6) | 10–20 m/s | Không bias giả; lan truyền ổn định | M3 |
-| S21 | bất kỳ | (a) Mất GNSS + LiDAR, còn OF; (b) mất cả GNSS + LiDAR + OF | 5 m/s | (a) EV liên tục, σ phồng thật; (b) FAIL sau T_fail, ngừng EV, sự kiện ghi đủ, PX4 failsafe (M13) | M4 |
+| S21 | bất kỳ | (a) Mất GNSS + LiDAR, còn OF; (b) mất cả GNSS + LiDAR + OF | 5 m/s | (a) EV liên tục, σ phồng thật; (b) FAIL sau T_fail, ngừng EV, sự kiện ghi đủ, PX4 failsafe; một nguồn trở lại liên tục T_fail ⇒ EV phát lại, FAIL_CLEARED (M13) | M4 |
 | S22 | B | Đứt UDP Livox (mất gói, mất hẳn) | 10 m/s | Cờ đứt UDP, scan được đánh dấu; T1 tiếp tục; không reset ngầm | M4 |
 | S23 | A, B | Từ kế bị cô lập từ đầu (WMM), \|Δψ\| > 20° khi khoá ENU | 5 m/s | F′ chỉ áp khi Δv ≤ Δv\_max (M10) | M2 |
 | S24 | bất kỳ | CPU 100 % + bóp băng thông / đầy định mức đĩa + kill -9 tiến trình | đang bay (HIL) | EV không gián đoạn; trễ T1/T2 trong ngân sách; log\_drop\_count đúng; file trước mốc sập mở được; gói Tầng 2 chạy lại T1 trên L1 khớp bit-for-bit (cùng binary, cùng kiến trúc) | M5, HIL |
