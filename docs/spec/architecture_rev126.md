@@ -231,7 +231,7 @@ Cổng gói cũ đo phần T1 trôi trong lúc T2 xử lý (không gồm phần 
 
 Re-entry đi qua cùng cổng (T̄ chính là prior đã gửi nên Δ\_s ≈ 0); không có đường hợp nhất riêng.
 
-Viết gói thành phép đo ảo hạng r (xử lý được Λ̃ suy biến), với Λ̃ = U\_r diag(μ) U\_rᵀ, μ\_i > 0, S = \[I₆ 0\], δ\_lin = x̂⁻\_ξ ⊟ T\_lin:
+Viết gói thành phép đo ảo hạng r (xử lý được Λ̃ suy biến), với Λ̃ = U\_r diag(μ) U\_rᵀ, μ\_i > 0, S = \[I₆ 0\], δ\_lin = x̂⁻\_ξ ⊟ T\_lin. Cập nhật này trùng với cập nhật dạng thông tin của chi phí ½(Sδx + δ\_lin)ᵀΛ̃(Sδx + δ\_lin) + η̃ᵀ(Sδx + δ\_lin), vì η̃ nằm trong ảnh của Λ̃ (M7) (kiểm số với P có tương quan chéo, hạng 1–6: `ci/scripts/tests/test_spec_numeric_m8.py`):
 
 ```latex
 \tilde H=\mathrm{diag}(\sqrt{\mu})\,U_r^\top S\in\mathbb R^{r\times21},\qquad \tilde y=-\mathrm{diag}(\sqrt{\mu})^{-1}U_r^\top\big(\tilde\eta+\tilde\Lambda\,\delta_{lin}\big),\qquad \tilde R=I_r
