@@ -213,7 +213,7 @@ s=\frac{1}{c_H\,(N_{in}-6)}\sum_{j\in\mathcal I}\frac{w_jr_j^2}{\sigma_j^2},\qua
 D=\mathrm{diag}(\ell^{-1}I_3,\ I_3),\qquad \Lambda_n=D^\top\Lambda D=\sum_{k=1}^{6}\lambda_k u_ku_k^\top,\qquad \rho_k=\frac{\lambda_k}{\lambda_{ref}},\quad \lambda_{ref}=\Big(\frac{3}{\sigma_{loc}}\Big)^2=3600\,\mathrm{m^{-2}}\ \ (\sigma_{loc}=0.05\,\mathrm m)
 ```
 
-ρ\_k ≥ 1 nghĩa là riêng một quét đã cho σ ≤ σ\_loc/3 theo hướng k. Trọng số theo hướng và gói sau chiếu:
+ρ\_k ≥ 1 nghĩa là riêng một quét đã cho σ ≤ σ\_loc/3 theo hướng k. Trọng số theo hướng và gói sau chiếu (α ≡ 1 trả lại đúng Λ, η; mọi α giữ Λ̃ đối xứng nửa xác định dương và Λ̃x\* = η̃ với nghiệm x\* của gói gốc, tức chỉ bớt thông tin, không dời ước lượng; kiểm số với ℓ ≠ 1 và Λ suy biến: `ci/scripts/tests/test_spec_numeric_m7.py`):
 
 ```latex
 \alpha_k=\mathrm{clip}\Big(\frac{\rho_k-\rho_{lo}}{1-\rho_{lo}},0,1\Big),\qquad \tilde\Lambda=D^{-\top}\Big(\sum_k\alpha_k\lambda_ku_ku_k^\top\Big)D^{-1},\qquad \tilde\eta=D^{-\top}\Big(\sum_k\alpha_ku_ku_k^\top\Big)D^\top\eta
