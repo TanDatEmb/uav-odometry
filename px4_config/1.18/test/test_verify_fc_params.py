@@ -19,6 +19,20 @@ DDS_YAML = CFG_DIR / 'dds_topics.yaml'
 TOPICS_ICD = REPO / 'docs/icd/topics.yaml'
 
 EXPECTED_COMMIT = '226db56fe426bedc5f6cb598f00506b1a8c65bb4'
+VER_ALL_GOOD = (
+    'HW arch: PX4_FMU_V6X\n'
+    f'PX4 git-hash: {EXPECTED_COMMIT}\n'
+    'PX4 version: Release 1.18.0 (17957119)\n'
+    'PX4 git-branch: uav-odometry/release-1.18\n'
+    'OS: NuttX\n'
+    'OS version: Release 11.0.0 (184549631)\n'
+    'OS git-hash: 0123456789abcdef0123456789abcdef01234567\n'
+)
+MAVLINK_AUTOPILOT_GOOD = {
+    'flight_sw_version': (1 << 24) | (18 << 16) | 0xFF,
+    'flight_custom_version': [0, 0, 0, 0xE4, 0x6F, 0xB5, 0x6D, 0x22],
+    'middleware_custom_version': [0, 0, 0, 0xE4, 0x6F, 0xB5, 0x6D, 0x22],
+}
 
 GOOD_HARDWARE_READBACK = {
     'EKF2_EV_CTRL': 15,
@@ -53,47 +67,87 @@ class VerifyFcParamsTest(unittest.TestCase):
         path.write_text(yaml.safe_dump(data))
         return path
 
+    def _write_text(self, name: str, text: str) -> pathlib.Path:
+        path = self.tmp_dir / name
+        path.write_text(text)
+        return path
+
     def test_golden_hardware_yaml_passes(self):
         path = self._write_yaml('fc.yaml', GOOD_HARDWARE_READBACK)
-        res = run_verify(path)
+        fw = self._write_text('ver.txt', VER_ALL_GOOD)
+        res = run_verify(path, '--fw-info', str(fw))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn('PASS', res.stdout)
+        self.assertIn('VERIFIED', res.stdout)
 
     def test_golden_sitl_profile_passes(self):
-        data = dict(GOOD_HARDWARE_READBACK, UXRCE_DDS_SYNCT=0)
+        data = {'firmware': {'px4_version': '1.18', 'px4_commit': EXPECTED_COMMIT},
+                'params': dict(GOOD_HARDWARE_READBACK, UXRCE_DDS_SYNCT=0)}
         path = self._write_yaml('sitl.yaml', data)
         res = run_verify(path, '--profile', 'sitl')
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         self.assertIn('PASS', res.stdout)
 
     def test_golden_px4_params_tsv_and_param_show_formats(self):
+        fw = self._write_text('ver_git.txt', (
+            f'PX4 git-hash: {EXPECTED_COMMIT}\n'
+            'PX4 version: 1.18.0 ff (17957119)\n'
+        ))
         tsv_lines = ['# Vehicle-Id Component-Id Name Value Type']
         for name, val in GOOD_HARDWARE_READBACK.items():
             ptype = 9 if isinstance(val, float) else 6
             tsv_lines.append(f'1\t1\t{name}\t{val}\t{ptype}')
-        tsv_path = self.tmp_dir / 'fc.params'
-        tsv_path.write_text('\n'.join(tsv_lines) + '\n')
-        res = run_verify(tsv_path)
+        tsv_path = self._write_text('fc.params', '\n'.join(tsv_lines) + '\n')
+        res = run_verify(tsv_path, '--fw-info', str(fw))
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
 
-        show_lines = ['Symbols: x = used, + = saved, * = unsaved']
+        show_lines = VER_ALL_GOOD.splitlines() + ['Symbols: x = used, + = saved, * = unsaved']
         for idx, (name, val) in enumerate(GOOD_HARDWARE_READBACK.items(), 1):
             show_lines.append(f'x + {name} [{idx},100] : {val}')
-        show_path = self.tmp_dir / 'param_show.txt'
-        show_path.write_text('\n'.join(show_lines) + '\n')
+        show_path = self._write_text('param_show.txt', '\n'.join(show_lines) + '\n')
         res2 = run_verify(show_path)
         self.assertEqual(res2.returncode, 0, res2.stdout + res2.stderr)
 
     def test_json_output_contains_audit_fields(self):
         path = self._write_yaml('fc.yaml', GOOD_HARDWARE_READBACK)
-        res = run_verify(path, '--json')
+        fw = self._write_text('ver.txt', VER_ALL_GOOD)
+        res = run_verify(path, '--fw-info', str(fw), '--json')
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         report = json.loads(res.stdout)
         self.assertEqual(report['status'], 'PASS')
         self.assertEqual(report['profile'], 'hardware')
-        self.assertEqual(report['px4_commit'], EXPECTED_COMMIT)
+        self.assertTrue(report['firmware_verified'])
+        self.assertEqual(report['firmware_source'], 'px4_ver')
+        self.assertEqual(report['expected_px4_version'], '1.18')
+        self.assertEqual(report['expected_px4_commit'], EXPECTED_COMMIT)
+        self.assertEqual(report['actual_px4_version'], '1.18')
+        self.assertEqual(report['actual_px4_commit'], EXPECTED_COMMIT)
         self.assertEqual(report['failures'], [])
         self.assertEqual(report['checked'], len(GOOD_HARDWARE_READBACK))
+
+    def test_golden_mavlink_autopilot_version_passes(self):
+        path = self._write_yaml('fc.yaml', GOOD_HARDWARE_READBACK)
+        fw = self._write_text('autopilot.json', json.dumps(MAVLINK_AUTOPILOT_GOOD))
+        res = run_verify(path, '--fw-info', str(fw), '--json')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        report = json.loads(res.stdout)
+        self.assertTrue(report['firmware_verified'])
+        self.assertEqual(report['firmware_source'], 'mavlink_autopilot_version')
+        self.assertEqual(report['actual_px4_commit'], EXPECTED_COMMIT[:10])
+
+    def test_allow_unverified_fw_flag_allows_offline_param_check(self):
+        path = self._write_yaml('fc.yaml', GOOD_HARDWARE_READBACK)
+        res_txt = run_verify(path, '--allow-unverified-fw')
+        self.assertEqual(res_txt.returncode, 0, res_txt.stdout + res_txt.stderr)
+        self.assertIn('UNVERIFIED', res_txt.stdout)
+        res = run_verify(path, '--allow-unverified-fw', '--json')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        report = json.loads(res.stdout)
+        self.assertEqual(report['status'], 'PASS')
+        self.assertFalse(report['firmware_verified'])
+        self.assertIsNone(report['actual_px4_commit'])
+        self.assertIsNone(report['actual_px4_version'])
+        self.assertEqual(report['expected_px4_commit'], EXPECTED_COMMIT)
 
     def test_must_fail_hgt_ref_vision(self):
         """Issue #3 must-fail: EKF2_HGT_REF = 3 (vision) must fail and block arming."""
@@ -169,6 +223,50 @@ class VerifyFcParamsTest(unittest.TestCase):
         res = run_verify(path)
         self.assertEqual(res.returncode, 2)
         self.assertIn('empty', res.stderr.lower())
+
+    def test_must_fail_missing_firmware_identity(self):
+        """ESER-001-F11 must-fail: params without FC firmware identity fail closed."""
+        path = self._write_yaml('fc_only.yaml', GOOD_HARDWARE_READBACK)
+        res = run_verify(path)
+        self.assertEqual(res.returncode, 1)
+        self.assertIn('FAIL', res.stdout)
+
+    def test_must_fail_firmware_commit_and_version_mismatch(self):
+        """ESER-001-F11 must-fail: wrong hash, dirty/truncated hash, or wrong PX4 minor."""
+        path = self._write_yaml('fc.yaml', GOOD_HARDWARE_READBACK)
+        bad_cases = {
+            'wrong_hash': f'PX4 version: Release 1.18.0 (1)\nPX4 git-hash: {"0" * 40}\n',
+            'truncated_hash': f'PX4 version: Release 1.18.0 (1)\nPX4 git-hash: {EXPECTED_COMMIT[:10]}\n',
+            'dirty_hash': f'PX4 version: Release 1.18.0 (1)\nPX4 git-hash: {EXPECTED_COMMIT}-dirty\n',
+            'wrong_version': f'PX4 version: Release 1.17.0 (1)\nPX4 git-hash: {EXPECTED_COMMIT}\n',
+        }
+        for label, ver_txt in bad_cases.items():
+            with self.subTest(case=label):
+                fw = self._write_text(f'{label}.txt', ver_txt)
+                res = run_verify(path, '--fw-info', str(fw))
+                self.assertEqual(res.returncode, 1)
+                self.assertIn('FAIL', res.stdout)
+
+    def test_must_fail_mavlink_autopilot_version_and_conflict(self):
+        path = self._write_yaml('fc.yaml', GOOD_HARDWARE_READBACK)
+        bad_hash = dict(MAVLINK_AUTOPILOT_GOOD, flight_custom_version=[0, 0, 0, 1, 2, 3, 4, 5],
+                        middleware_custom_version=[0, 0, 0, 1, 2, 3, 4, 5])
+        bad_ver = dict(MAVLINK_AUTOPILOT_GOOD, flight_sw_version=(1 << 24) | (17 << 16) | 0xFF)
+        split_ver = dict(MAVLINK_AUTOPILOT_GOOD, middleware_custom_version=[0, 0, 0, 1, 2, 3, 4, 5])
+        for label, payload in (('bad_hash', bad_hash), ('bad_ver', bad_ver), ('split', split_ver)):
+            with self.subTest(case=label):
+                fw = self._write_text(f'{label}.json', json.dumps(payload))
+                res = run_verify(path, '--fw-info', str(fw))
+                self.assertEqual(res.returncode, 1)
+                self.assertIn('FAIL', res.stdout)
+
+        embedded = {'firmware': {'px4_version': '1.18', 'px4_commit': 'a' * 40},
+                    'params': GOOD_HARDWARE_READBACK}
+        emb_path = self._write_yaml('emb.yaml', embedded)
+        fw_ok = self._write_text('fw_ok.txt', VER_ALL_GOOD)
+        res_conf = run_verify(emb_path, '--fw-info', str(fw_ok))
+        self.assertEqual(res_conf.returncode, 1)
+        self.assertIn('conflict', res_conf.stdout.lower())
 
 
 class Px4ConfigConsistencyTest(unittest.TestCase):

@@ -16,6 +16,14 @@ import yaml
 DEFAULT_CONFIG = pathlib.Path(__file__).resolve().with_name('params.yaml')
 PARAM_SHOW_RE = re.compile(r'^[x+* \t]*([A-Z][A-Z0-9_]+)\s+\[[^\]]+\]\s*:\s*(\S+)')
 TSV_LINE_RE = re.compile(r'^\d+\s+\d+\s+([A-Z][A-Z0-9_]+)\s+(\S+)\s+\d+$')
+VER_HASH_RE = re.compile(r'^PX4 git-hash:\s*(\S+)\s*$', re.MULTILINE)
+VER_VERSION_RE = re.compile(r'^PX4 version:\s*(?:Release\s+)?(\d+\.\d+)\.\d+\b', re.MULTILINE)
+HEX40_RE = re.compile(r'^[0-9a-f]{40}$')
+HEX10_RE = re.compile(r'^[0-9a-f]{10}$')
+
+
+def _is_int(val) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool)
 
 
 def parse_scalar(raw):
@@ -48,19 +56,101 @@ def parse_text_readback(text: str) -> dict:
     return parsed
 
 
-def load_readback(path: pathlib.Path) -> dict:
+def parse_ver_text(text: str):
+    """Parse `ver all` / `ver git` output per PX4 src/systemcmds/ver/ver.cpp:205-218."""
+    hm = VER_HASH_RE.search(text)
+    vm = VER_VERSION_RE.search(text)
+    if not hm and not vm:
+        return None
+    return {
+        'version': vm.group(1) if vm else None,
+        'commit': hm.group(1).strip().lower() if hm else None,
+        'source': 'px4_ver',
+    }
+
+
+def _extract_mavlink_git10(raw_bytes, field_name: str) -> str:
+    """Decode upper 5 bytes (bytes[3:8]) per PX4 mavlink_main.cpp:1343-1348."""
+    if not isinstance(raw_bytes, (list, tuple)) or len(raw_bytes) != 8 or any(
+            not _is_int(b) or not 0 <= b <= 255 for b in raw_bytes):
+        raise ValueError(f'invalid {field_name} array in AUTOPILOT_VERSION (expected 8 uint8)')
+    return bytes(reversed(raw_bytes[3:8])).hex()
+
+
+def parse_mavlink_autopilot_version(doc: dict):
+    """Parse MAVLink AUTOPILOT_VERSION JSON/YAML fields per mavlink_main.cpp:1338-1348."""
+    has_sw = 'flight_sw_version' in doc
+    has_custom = 'flight_custom_version' in doc or 'middleware_custom_version' in doc
+    if not (has_sw and has_custom):
+        return None
+    sw = doc['flight_sw_version']
+    if not _is_int(sw) or not 0 <= sw <= 0xFFFFFFFF:
+        raise ValueError(f'invalid flight_sw_version: {sw!r}')
+    version = f'{(sw >> 24) & 0xFF}.{(sw >> 16) & 0xFF}'
+    fl = (_extract_mavlink_git10(doc['flight_custom_version'], 'flight_custom_version')
+          if 'flight_custom_version' in doc else None)
+    mw = (_extract_mavlink_git10(doc['middleware_custom_version'], 'middleware_custom_version')
+          if 'middleware_custom_version' in doc else None)
+    err = (f'flight_custom_version ({fl}) != middleware_custom_version ({mw})'
+           if fl and mw and fl != mw else None)
+    return {'version': version, 'commit': fl or mw, 'source': 'mavlink_autopilot_version',
+            'error': err}
+
+
+def parse_firmware_doc(doc: dict):
+    mav = parse_mavlink_autopilot_version(doc)
+    if mav is not None:
+        return mav
+    fw_sub = doc.get('firmware')
+    if fw_sub is not None:
+        if not isinstance(fw_sub, dict):
+            raise ValueError('firmware field must be a mapping')
+        doc = fw_sub
+    elif not any(k in doc for k in ('px4_version', 'px4_commit', 'git_hash')):
+        return None
+    ver = doc.get('px4_version', doc.get('version'))
+    commit = doc.get('px4_commit', doc.get('commit', doc.get('git_hash')))
+    return {
+        'version': str(ver).strip() if ver is not None else None,
+        'commit': str(commit).strip().lower() if commit is not None else None,
+        'source': 'mapping',
+    }
+
+
+def _read_text(path: pathlib.Path, label: str) -> str:
     text = sys.stdin.read() if str(path) == '-' else path.read_text()
     if not text.strip():
-        raise ValueError(f'readback is empty: {path}')
+        raise ValueError(f'{label} is empty: {path}')
+    return text
+
+
+def load_readback(path: pathlib.Path) -> tuple:
+    text = _read_text(path, 'readback')
     parsed_text = parse_text_readback(text)
     if parsed_text:
-        return parsed_text
+        return parsed_text, parse_ver_text(text)
+    ver_only = parse_ver_text(text)
+    if ver_only is not None:
+        return {}, ver_only
     doc = yaml.safe_load(text)
     if isinstance(doc, dict):
-        if isinstance(doc.get('params'), dict):
-            return doc['params']
-        return doc
+        fw_info = parse_firmware_doc(doc)
+        params = doc['params'] if isinstance(doc.get('params'), dict) else doc
+        return params, fw_info
     raise ValueError(f'unsupported readback format in {path}')
+
+
+def load_fw_info(path: pathlib.Path) -> dict:
+    text = _read_text(path, 'firmware info')
+    ver = parse_ver_text(text)
+    if ver is not None:
+        return ver
+    doc = yaml.safe_load(text)
+    if isinstance(doc, dict):
+        parsed = parse_firmware_doc(doc)
+        if parsed is not None:
+            return parsed
+    raise ValueError(f'unsupported firmware info format in {path}')
 
 
 def load_expected(config_path: pathlib.Path, profile: str) -> tuple:
@@ -71,6 +161,46 @@ def load_expected(config_path: pathlib.Path, profile: str) -> tuple:
         raise ValueError(f'unknown profile {profile!r} (valid: {", ".join(sorted(profiles))})')
     expected.update(profiles[profile])
     return doc, expected
+
+
+def _same_firmware(a: dict, b: dict) -> bool:
+    if a.get('version') and b.get('version') and a['version'] != b['version']:
+        return False
+    ca, cb = a.get('commit'), b.get('commit')
+    if not ca or not cb:
+        return True
+    mav_pair = 'mavlink_autopilot_version' in (a.get('source'), b.get('source'))
+    return (ca.startswith(cb) or cb.startswith(ca)) if mav_pair else (ca == cb)
+
+
+def check_firmware(expected_ver: str, expected_commit: str, cli_fw, embedded_fw,
+                   allow_unverified: bool) -> tuple:
+    if cli_fw and embedded_fw and not _same_firmware(cli_fw, embedded_fw):
+        return (False, None, None, None,
+                ['FC firmware conflict between --fw-info and embedded readback metadata'])
+    fw = cli_fw or embedded_fw
+    if fw is None:
+        if allow_unverified:
+            return False, None, None, None, []
+        return (False, None, None, None,
+                ['FC firmware identity missing (pass --fw-info or embed ver/firmware metadata)'])
+    ver, commit, src = fw.get('version'), fw.get('commit'), fw.get('source')
+    errors = []
+    if fw.get('error'):
+        errors.append(f'FC firmware metadata error: {fw["error"]}')
+    if not ver:
+        errors.append('FC firmware PX4 version missing')
+    elif ver != str(expected_ver):
+        errors.append(f'FC PX4 version mismatch: got {ver}, expected {expected_ver}')
+    if not commit:
+        errors.append('FC firmware commit hash missing')
+    elif src == 'mavlink_autopilot_version':
+        want_prefix = expected_commit[:10].lower()
+        if not HEX10_RE.match(commit) or commit != want_prefix:
+            errors.append(f'FC PX4 commit mismatch: got {commit}, expected prefix {want_prefix}')
+    elif not HEX40_RE.match(commit) or commit != expected_commit.lower():
+        errors.append(f'FC PX4 commit mismatch: got {commit}, expected {expected_commit}')
+    return not errors, ver, commit, src, errors
 
 
 def check_one(name: str, spec: dict, actual) -> str:
@@ -98,18 +228,28 @@ def check_one(name: str, spec: dict, actual) -> str:
     return f'{name}: unsupported parameter type {ptype!r} in config'
 
 
-def verify(config_path: pathlib.Path, readback_path: pathlib.Path, profile: str) -> dict:
+def verify(config_path: pathlib.Path, readback_path: pathlib.Path, profile: str,
+           fw_info_path: pathlib.Path = None, allow_unverified_fw: bool = False) -> dict:
     doc, expected = load_expected(config_path, profile)
-    actual_map = load_readback(readback_path)
-    failures = []
+    actual_map, embedded_fw = load_readback(readback_path)
+    cli_fw = load_fw_info(fw_info_path) if fw_info_path is not None else None
+    exp_ver = str(doc.get('px4_version'))
+    exp_commit = str(doc.get('px4_commit'))
+    fw_ok, act_ver, act_commit, fw_src, fw_errors = check_firmware(
+        exp_ver, exp_commit, cli_fw, embedded_fw, allow_unverified_fw)
+    failures = list(fw_errors)
     for name, spec in expected.items():
         err = check_one(name, spec, actual_map.get(name))
         if err:
             failures.append(err)
     return {
         'status': 'FAIL' if failures else 'PASS',
-        'px4_version': doc.get('px4_version'),
-        'px4_commit': doc.get('px4_commit'),
+        'expected_px4_version': exp_ver,
+        'expected_px4_commit': exp_commit,
+        'actual_px4_version': act_ver,
+        'actual_px4_commit': act_commit,
+        'firmware_verified': fw_ok,
+        'firmware_source': fw_src,
         'profile': profile,
         'checked': len(expected),
         'failures': failures,
@@ -122,12 +262,21 @@ def main() -> int:
     parser.add_argument(
         '--readback', required=True, type=pathlib.Path,
         help='FC parameter dump (YAML, JSON, PX4 .params, param show, or - for stdin)')
+    parser.add_argument(
+        '--fw-info', type=pathlib.Path,
+        help='FC firmware info (PX4 `ver all`/`ver git` text, YAML/JSON, or AUTOPILOT_VERSION JSON)')
+    parser.add_argument(
+        '--allow-unverified-fw', action='store_true',
+        help='Allow offline param-only check without FC firmware identity (marks fw=UNVERIFIED)')
     parser.add_argument('--profile', default='hardware', choices=['hardware', 'sitl'])
     parser.add_argument('--json', action='store_true', dest='as_json')
     args = parser.parse_args()
 
     try:
-        report = verify(args.config, args.readback, args.profile)
+        if str(args.readback) == '-' and str(args.fw_info) == '-':
+            raise ValueError('--readback and --fw-info cannot both read from stdin (-)')
+        report = verify(args.config, args.readback, args.profile, args.fw_info,
+                        args.allow_unverified_fw)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         print(f'ERROR: {exc}', file=sys.stderr)
         return 2
@@ -137,8 +286,15 @@ def main() -> int:
     else:
         for err in report['failures']:
             print(f'FAIL: {err}')
-        print(f'{report["status"]}: checked {report["checked"]} PX4 {report["px4_version"]} '
-              f'params (profile={report["profile"]}, failures={len(report["failures"])})')
+        fw_tag = (
+            f'VERIFIED {report["firmware_source"]} {report["actual_px4_version"]} '
+            f'{report["actual_px4_commit"][:10]}'
+            if report['firmware_verified']
+            else f'UNVERIFIED (expected PX4 {report["expected_px4_version"]} '
+                 f'{report["expected_px4_commit"][:10]})'
+        )
+        print(f'{report["status"]}: checked {report["checked"]} params '
+              f'(profile={report["profile"]}, fw={fw_tag}, failures={len(report["failures"])})')
     return 0 if report['status'] == 'PASS' else 1
 
 
