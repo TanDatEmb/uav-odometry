@@ -1,6 +1,6 @@
 # Topic registry (ICD of docs/spec/architecture_rev126.md). Every topic has the seven fields
 # name, msg_type, rate_hz, qos, frame_id, time_domain, owner_node. "TBD" is allowed only with
-# the WP that will fix it in `todo`. PX4 names are confirmed by WP-M0-02 (verified: false until then).
+# the WP that will fix it in `todo`. PX4 1.18 rows verified in WP-M0-02 (ADR-0002, commit 226db56).
 schema_version: 1
 topics:
   - {name: /livox/points, msg_type: sensor_msgs/msg/PointCloud2, rate_hz: 10,
@@ -24,25 +24,22 @@ topics:
   - {name: /odom/health_summary, msg_type: TBD, rate_hz: 2, qos: reliable, frame_id: none,
      time_domain: core, owner_node: odom_node, todo: WP-M0-07}
   - {name: /fmu/in/vehicle_visual_odometry, msg_type: px4_msgs/msg/VehicleOdometry, rate_hz: 50,
-     qos: px4_default, frame_id: NED, time_domain: px4, owner_node: odom_node, verified: false}
+     qos: px4_default, frame_id: NED, time_domain: px4, owner_node: odom_node, verified: true}
   - {name: /fmu/out/vehicle_gps_position, msg_type: px4_msgs/msg/SensorGps, rate_hz: 10,
-     qos: px4_default, frame_id: WGS84, time_domain: px4, owner_node: px4, verified: false}
+     qos: px4_default, frame_id: WGS84, time_domain: px4, owner_node: px4, verified: true}
   - {name: /fmu/out/vehicle_air_data, msg_type: px4_msgs/msg/VehicleAirData, rate_hz: 20,
-     qos: px4_default, frame_id: none, time_domain: px4, owner_node: px4, verified: false}
+     qos: px4_default, frame_id: none, time_domain: px4, owner_node: px4, verified: true}
   - {name: /fmu/out/vehicle_magnetometer, msg_type: px4_msgs/msg/VehicleMagnetometer, rate_hz: 15,
-     qos: px4_default, frame_id: FRD, time_domain: px4, owner_node: px4, verified: false}
-  - {name: /fmu/out/vehicle_optical_flow, msg_type: px4_msgs/msg/VehicleOpticalFlow, rate_hz: TBD,
-     qos: px4_default, frame_id: FRD, time_domain: px4, owner_node: px4, verified: false,
-     todo: WP-M0-02}
-  - {name: /fmu/out/distance_sensor, msg_type: px4_msgs/msg/DistanceSensor, rate_hz: TBD,
-     qos: px4_default, frame_id: FRD, time_domain: px4, owner_node: px4, verified: false,
-     todo: WP-M0-02}
+     qos: px4_default, frame_id: FRD, time_domain: px4, owner_node: px4, verified: true}
+  - {name: /fmu/out/vehicle_optical_flow, msg_type: px4_msgs/msg/VehicleOpticalFlow, rate_hz: 50,
+     qos: px4_default, frame_id: FRD, time_domain: px4, owner_node: px4, verified: true}
+  - {name: /fmu/out/distance_sensor, msg_type: px4_msgs/msg/DistanceSensor, rate_hz: 50,
+     qos: px4_default, frame_id: FRD, time_domain: px4, owner_node: px4, verified: true}
   - {name: /fmu/out/vehicle_land_detected, msg_type: px4_msgs/msg/VehicleLandDetected,
      rate_hz: event, qos: px4_default, frame_id: none, time_domain: px4, owner_node: px4,
-     verified: false}
-  - {name: /fmu/out/vehicle_local_position, msg_type: px4_msgs/msg/VehicleLocalPosition,
+     verified: true}
+  - {name: /fmu/out/vehicle_local_position_v1, msg_type: px4_msgs/msg/VehicleLocalPosition,
      rate_hz: 50, qos: px4_default, frame_id: NED, time_domain: px4, owner_node: px4,
-     verified: false}
-  - {name: /fmu/out/timesync_status, msg_type: px4_msgs/msg/TimesyncStatus, rate_hz: TBD,
-     qos: px4_default, frame_id: none, time_domain: px4, owner_node: px4, verified: false,
-     todo: WP-M0-02}
+     verified: true}
+  - {name: /fmu/out/timesync_status, msg_type: px4_msgs/msg/TimesyncStatus, rate_hz: 1,
+     qos: px4_default, frame_id: none, time_domain: px4, owner_node: px4, verified: true}

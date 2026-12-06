@@ -1,0 +1,98 @@
+# Required PX4 1.18 FC parameters for uav-odometry (M13, M14, F3, F12, ADR-0002).
+# Audited against TanDatEmb/PX4-Autopilot @ uav-odometry/release-1.18.
+# Pre-arm verification: px4_config/1.18/verify_fc_params.py (non-zero exit blocks arming).
+schema_version: 1
+px4_version: "1.18"
+px4_fork: TanDatEmb/PX4-Autopilot
+px4_branch: uav-odometry/release-1.18
+px4_commit: 226db56fe426bedc5f6cb598f00506b1a8c65bb4
+
+params:
+  EKF2_EV_CTRL:
+    value: 15
+    type: int
+    refs: [M14, F12]
+    px4_source: "src/modules/ekf2/params_external_vision.yaml:5-18; src/modules/ekf2/EKF/common.h:164-169"
+    meaning: "bitmask 15 = HPOS(1) | VPOS(2) | VEL(4) | YAW(8); EV provides xy, z, 3D vel, yaw"
+
+  EKF2_HGT_REF:
+    value: 0
+    type: int
+    refs: [M14, F12]
+    px4_source: "src/modules/ekf2/module.yaml:87-106; src/modules/ekf2/EKF/common.h:126-132"
+    meaning: "0 = Barometric pressure (1=GPS, 2=Range, 3=Vision forbidden by M14/F12)"
+
+  EKF2_EV_DELAY:
+    value: 0.0
+    type: float
+    tolerance: 1.0e-6
+    unit: ms
+    refs: [M13, F3]
+    px4_source: "src/modules/ekf2/params_external_vision.yaml:19-28; src/modules/ekf2/EKF2.cpp:2529; src/modules/ekf2/EKF/estimator_interface.cpp:386-388"
+    meaning: "0 ms required because VehicleOdometry carries timestamp_sample (non-zero causes F3 double delay)"
+
+  EKF2_GPS_CTRL:
+    value: 2
+    type: int
+    refs: [M14, F12, ADR-0002]
+    px4_source: "src/modules/ekf2/params_gnss.yaml:5-19; src/modules/ekf2/EKF/aid_sources/gnss/gnss_height_control.cpp:89-95; src/modules/ekf2/EKF2.cpp:523-529"
+    meaning: "bitmask 2 = VPOS(2) only (no HPOS/VEL/YAW); requires VEHICLE_CMD_SET_GPS_GLOBAL_ORIGIN (M2) to activate gps_hgt"
+
+  EKF2_OF_CTRL:
+    value: 0
+    type: int
+    refs: [M14, F12]
+    px4_source: "src/modules/ekf2/params_optical_flow.yaml:5-10; src/modules/ekf2/EKF/aid_sources/optical_flow/optical_flow_control.cpp:45"
+    meaning: "0 = disabled in EKF2 (optical flow is fused exclusively in odom_core)"
+
+  EKF2_RNG_CTRL:
+    value: 0
+    type: int
+    refs: [M14, F12]
+    px4_source: "src/modules/ekf2/params_range_finder.yaml:5-26; src/modules/ekf2/EKF/common.h:158-162"
+    meaning: "0 = disabled in EKF2 (rangefinder is fused exclusively in odom_core)"
+
+  EKF2_MAG_TYPE:
+    value: 5
+    type: int
+    refs: [M14, F12]
+    px4_source: "src/modules/ekf2/params_magnetometer.yaml:5-25; src/modules/ekf2/EKF/common.h:110-116; src/modules/ekf2/EKF2.cpp:896-908"
+    meaning: "5 = None (heading comes only from EV; magnetometer is fused exclusively in odom_core)"
+
+  EKF2_BARO_CTRL:
+    value: 1
+    type: int
+    refs: [M14, F12]
+    px4_source: "src/modules/ekf2/params_barometer.yaml:5-12; src/modules/ekf2/EKF/aid_sources/barometer/baro_height_control.cpp:43"
+    meaning: "1 = enabled (baro is height reference in EKF2; z offset compensated via M14 o_hat)"
+
+  EKF2_EV_NOISE_MD:
+    value: 0
+    type: int
+    refs: [M10, M14, F12]
+    px4_source: "src/modules/ekf2/params_external_vision.yaml:29-39; src/modules/ekf2/EKF2.cpp:2441,2480,2515"
+    meaning: "0 = use EV reported covariance (lower-bounded by EKF2_EVP/V/A_NOISE)"
+
+  EKF2_EV_QMIN:
+    value: 0
+    type: int
+    refs: [M14, F12]
+    px4_source: "src/modules/ekf2/params_external_vision.yaml:40-50; src/modules/ekf2/EKF/aid_sources/external_vision/ev_control.cpp:57; msg/versioned/VehicleOdometry.msg:32"
+    meaning: "0 = do not gate EV on VehicleOdometry.quality (field unused in PX4 1.18)"
+
+profiles:
+  hardware:
+    UXRCE_DDS_SYNCT:
+      value: 1
+      type: int
+      refs: [M13, ADR-0002]
+      px4_source: "src/modules/uxrce_dds_client/module.yaml:88-97; src/modules/uxrce_dds_client/uxrce_dds_client.cpp:221,333-347,723-726; Tools/msg/templates/ucdr/msg.h.em:138-145,167-169"
+      meaning: "1 = enabled on real FC/Orin; uxrce_dds_client syncs wire timestamps to Agent UTC and publishes /fmu/out/timesync_status"
+
+  sitl:
+    UXRCE_DDS_SYNCT:
+      value: 0
+      type: int
+      refs: [M13, ADR-0002]
+      px4_source: "docs/en/ros2/user_guide.md:515-525; src/modules/uxrce_dds_client/uxrce_dds_client.cpp:221,337"
+      meaning: "0 = disabled in Gazebo SITL so Gazebo /clock (use_sim_time=true) is the single shared clock for PX4 and ROS 2"

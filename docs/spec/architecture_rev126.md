@@ -446,7 +446,7 @@ Giữ ⇒ Δ vào bộ lọc như M8, F hấp thụ theo M10; không giữ ⇒ x
 
 ### M13. Thời gian, luồng và phép đo trễ
 
-**Miền thời gian.** Dữ liệu từ FC dùng dấu thời gian phía PX4 (`timestamp_sample` nếu bản tin có, ngược lại `timestamp`; trường cụ thể của `sensor_gps` trong 1.18 cần xác nhận bằng đọc code), không dùng thời điểm tới Orin, nên jitter DDS không ảnh hưởng:
+**Miền thời gian.** Dữ liệu từ FC dùng dấu thời gian phía PX4 (`timestamp_sample` nếu bản tin có, ngược lại `timestamp`; `DistanceSensor` chỉ có `timestamp`). Trong PX4 1.18 (`226db56`, ADR-0002), `SensorGps` có cả `timestamp` và `timestamp_sample`, trong đó `VehicleGPSPosition` đã trừ sẵn `SENS_GPS*_DELAY` (hoặc gán mốc PPS) vào `timestamp_sample`: dùng `timestamp_sample` với τ\_G = 0 khi `timestamp_sample > 0` và `timestamp_sample ≠ timestamp` (khớp `EKF2.cpp:2648`), chỉ trừ τ\_G trên `timestamp` nếu driver chưa bù. Trên phần cứng thật (`UXRCE_DDS_SYNCT = 1`), `uxrce_dds_client` tự dịch `timestamp`/`timestamp_sample` của `/fmu/out/*` sang đồng hồ UTC của Agent và dịch ngược `/fmu/in/*` về PX4 HRT — `odom_ros` không cộng θ̂ lần thứ hai, chỉ ánh xạ Agent UTC ↔ `CoreTimeNs` (PTP) và theo dõi `estimated_offset` trên `/fmu/out/timesync_status` (`source_protocol == SOURCE_PROTOCOL_DDS`) để phát hiện TSD. Trong SITL Gazebo (`UXRCE_DDS_SYNCT = 0`), Gazebo `/clock` (`use_sim_time = true`) là nguồn đồng hồ duy nhất (không dịch offset):
 
 ```latex
 t_m=t_m^{PX4}+\hat\theta\ \ (\text{GNSS: }t_m=t_m^{PX4}-\tau_G+\hat\theta),\qquad \mathrm{TSD}_{enter}\Leftrightarrow|\hat\theta_k-\hat\theta_{k-1}|>5\,\mathrm{ms},\qquad \mathrm{TSD}_{exit}\Leftrightarrow|\hat\theta_k-\hat\theta_{k-1}|\le1\,\mathrm{ms}\ \ \forall t_k\in[t-T_{exit},t]
@@ -517,7 +517,7 @@ y_{sp}^{PX4}=F_{(c_{ack},\,q^*)}\,x_{sp}^{O},\quad q^*=\max\{q:(c_{ack},q)\ \tex
 o_k=z^{PX4}(t_k)-z^F(t_k),\quad \hat o_k=\hat o_{k-1}+\alpha(o_k-\hat o_{k-1}),\ \alpha=1-e^{-\Delta t/\tau_z};\qquad z_{sp}^{PX4}=z_{sp}^F+\hat o_k,\qquad |e_z|\approx|\dot o|\,\tau_z
 ```
 
-Phân chia cảm biến T1 ↔ EKF2 (tham số theo hồ sơ kế hoạch rev 7.5, `EKF2_EV_CTRL` = 15, `EKF2_HGT_REF` = 0): xy và yaw chỉ qua EV; z ở EKF2 lấy baro làm gốc cộng độ cao GNSS và EV. Baro dùng ở cả hai nơi trên trục z là quyết định đã chấp nhận, bù bằng ô\_k. Theo QĐ-18 không thiết kế cho ca máy tính đồng hành chết.
+Phân chia cảm biến T1 ↔ EKF2 (tham số theo hồ sơ kế hoạch rev 7.5 và `px4_config/1.18/params.yaml`: `EKF2_EV_CTRL` = 15, `EKF2_HGT_REF` = 0, `EKF2_EV_DELAY` = 0, `EKF2_GPS_CTRL` = 2, `EKF2_OF_CTRL` = 0, `EKF2_RNG_CTRL` = 0, `EKF2_MAG_TYPE` = 5, `EKF2_BARO_CTRL` = 1, `EKF2_EV_NOISE_MD` = 0): xy và yaw chỉ qua EV; z ở EKF2 lấy baro làm gốc cộng độ cao GNSS và EV (lưu ý PX4 1.18 ADR-0002: với `EKF2_GPS_CTRL` = 2, `odom_ros` ở M2 phải gửi `VEHICLE_CMD_SET_GPS_GLOBAL_ORIGIN` để EKF2 khởi tạo gốc toàn cục trước khi hợp nhất độ cao GNSS). Baro dùng ở cả hai nơi trên trục z là quyết định đã chấp nhận, bù bằng ô\_k. Theo QĐ-18 không thiết kế cho ca máy tính đồng hành chết.
 
 ### M15. Sổ ngưỡng
 
@@ -637,12 +637,12 @@ Mỗi giao diện có một kiểu dữ liệu, một chủ, đơn vị và khun
 
 | Giao diện | Kiểu | Trường chính | Kiểm tra tại biên |
 | --- | --- | --- | --- |
-| GNSS | `SensorGps` | lat, lon, alt, vel\_n/e/d, vel\_ned\_valid, eph, epv, s\_variance\_m\_s, fix\_type, satellites\_used, jamming\_state, spoofing\_state, dấu thời gian PX4 | M9 (G₁–G₃), M13 |
+| GNSS | `SensorGps` | lat, lon, alt, vel\_n/e/d, vel\_ned\_valid, eph, epv, s\_variance\_m\_s, fix\_type, satellites\_used, jamming\_state, spoofing\_state, `timestamp_sample` (đã bù `SENS_GPS*_DELAY`/PPS; fallback `timestamp`) | M9 (G₁–G₃), M13, ADR-0002 |
 | Baro | `VehicleAirData` | baro\_alt\_meter, timestamp\_sample | NaN, bước nhảy |
 | Từ kế | `VehicleMagnetometer` | magnetometer\_ga, timestamp\_sample | M\_ok (M9) |
-| OF | `VehicleOpticalFlow` | pixel\_flow, delta\_angle, integration\_timespan, quality, distance\_m, min/max\_ground\_distance | z\_of bù gyro tại adapter (M9) |
-| ToF | `DistanceSensor` | current\_distance, signal\_quality, orientation | V\_rng (M9) |
-| Trạng thái PX4 | `VehicleLandDetected`, `VehicleLocalPosition`, `TimesyncStatus` | landed; xy/z\_reset\_counter, z, timestamp\_sample; offset | M10, M13, M14 |
+| OF | `VehicleOpticalFlow` | pixel\_flow, delta\_angle, `integration_timespan_us`, quality, distance\_m, min/max\_ground\_distance, `timestamp_sample` | z\_of bù gyro tại adapter (M9) |
+| ToF | `DistanceSensor` | current\_distance, signal\_quality, orientation, `timestamp` (không có `timestamp_sample`) | V\_rng (M9) |
+| Trạng thái PX4 | `VehicleLandDetected`, `VehicleLocalPosition` (`/fmu/out/vehicle_local_position_v1`, `MESSAGE_VERSION=1`), `TimesyncStatus` (`SOURCE_PROTOCOL_DDS=2`) | landed; xy/z\_reset\_counter, z, timestamp\_sample; estimated\_offset | M10, M13, M14, ADR-0002 |
 | T1 → T2: prior | SPSC queue | scan\_id, t\_e, T̄, P₆, chuỗi trạng thái IMU trong cửa sổ scan | T1 lưu (T̄, P₆) theo scan\_id (M6, M8) |
 | T1/T2 → T\_log | SPSC ring tĩnh, lock-free | Bản ghi Tầng 1 và dữ liệu thô Tầng 2 (M16) | Đầy ⇒ bỏ, tăng log\_drop\_count; không chặn |
 | T\_log → đĩa | MCAP | Boot Header bắt buộc + 3 tầng | Thiếu Boot Header ⇒ log\_analyzer từ chối |

@@ -10,6 +10,8 @@ step() { printf '\n== %s\n' "$*"; }
 
 step "check scripts: golden and must-fail tests"
 python3 -m unittest discover -s ci/scripts/tests
+step "px4_config: golden and must-fail tests"
+python3 -m unittest discover -s px4_config/1.18/test
 
 step "boundaries"
 python3 ci/scripts/check_boundaries.py
