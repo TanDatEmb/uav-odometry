@@ -173,34 +173,46 @@ def _same_firmware(a: dict, b: dict) -> bool:
     return (ca.startswith(cb) or cb.startswith(ca)) if mav_pair else (ca == cb)
 
 
+def _validate_one_fw(expected_ver: str, expected_commit: str, fw: dict, origin: str) -> list:
+    ver, commit, src = fw.get('version'), fw.get('commit'), fw.get('source')
+    errors = []
+    if fw.get('error'):
+        errors.append(f'{origin} firmware metadata error: {fw["error"]}')
+    if not ver:
+        errors.append(f'{origin} firmware PX4 version missing')
+    elif ver != str(expected_ver):
+        errors.append(f'{origin} PX4 version mismatch: got {ver}, expected {expected_ver}')
+    if not commit:
+        errors.append(f'{origin} firmware commit hash missing')
+    elif src == 'mavlink_autopilot_version':
+        want_prefix = expected_commit[:10].lower()
+        if not HEX10_RE.match(commit) or commit != want_prefix:
+            errors.append(f'{origin} PX4 commit mismatch: got {commit}, expected prefix {want_prefix}')
+    elif not HEX40_RE.match(commit) or commit != expected_commit.lower():
+        errors.append(f'{origin} PX4 commit mismatch: got {commit}, expected {expected_commit}')
+    return errors
+
+
 def check_firmware(expected_ver: str, expected_commit: str, cli_fw, embedded_fw,
                    allow_unverified: bool) -> tuple:
-    if cli_fw and embedded_fw and not _same_firmware(cli_fw, embedded_fw):
-        return (False, None, None, None,
-                ['FC firmware conflict between --fw-info and embedded readback metadata'])
-    fw = cli_fw or embedded_fw
-    if fw is None:
+    if cli_fw is None and embedded_fw is None:
         if allow_unverified:
             return False, None, None, None, []
         return (False, None, None, None,
                 ['FC firmware identity missing (pass --fw-info or embed ver/firmware metadata)'])
-    ver, commit, src = fw.get('version'), fw.get('commit'), fw.get('source')
     errors = []
-    if fw.get('error'):
-        errors.append(f'FC firmware metadata error: {fw["error"]}')
-    if not ver:
-        errors.append('FC firmware PX4 version missing')
-    elif ver != str(expected_ver):
-        errors.append(f'FC PX4 version mismatch: got {ver}, expected {expected_ver}')
-    if not commit:
-        errors.append('FC firmware commit hash missing')
-    elif src == 'mavlink_autopilot_version':
-        want_prefix = expected_commit[:10].lower()
-        if not HEX10_RE.match(commit) or commit != want_prefix:
-            errors.append(f'FC PX4 commit mismatch: got {commit}, expected prefix {want_prefix}')
-    elif not HEX40_RE.match(commit) or commit != expected_commit.lower():
-        errors.append(f'FC PX4 commit mismatch: got {commit}, expected {expected_commit}')
-    return not errors, ver, commit, src, errors
+    if cli_fw is not None:
+        errors.extend(_validate_one_fw(expected_ver, expected_commit, cli_fw, '--fw-info'))
+    if embedded_fw is not None:
+        errors.extend(_validate_one_fw(expected_ver, expected_commit, embedded_fw, 'embedded'))
+    if cli_fw and embedded_fw and not _same_firmware(cli_fw, embedded_fw):
+        errors.append('FC firmware conflict between --fw-info and embedded readback metadata')
+    if errors:
+        return False, None, None, None, errors
+    fw = cli_fw
+    if fw is None or (embedded_fw and len(embedded_fw['commit']) > len(fw['commit'])):
+        fw = embedded_fw
+    return True, fw['version'], fw['commit'], fw['source'], []
 
 
 def check_one(name: str, spec: dict, actual) -> str:

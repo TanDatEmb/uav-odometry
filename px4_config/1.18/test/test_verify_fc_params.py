@@ -268,6 +268,22 @@ class VerifyFcParamsTest(unittest.TestCase):
         self.assertEqual(res_conf.returncode, 1)
         self.assertIn('conflict', res_conf.stdout.lower())
 
+        dirty_emb = self._write_yaml('dirty_emb.yaml', {
+            'firmware': {'px4_version': '1.18', 'px4_commit': f'{EXPECTED_COMMIT}-dirty'},
+            'params': GOOD_HARDWARE_READBACK,
+        })
+        fw_mav = self._write_text('fw_mav.json', json.dumps(MAVLINK_AUTOPILOT_GOOD))
+        res_dirty = run_verify(dirty_emb, '--fw-info', str(fw_mav))
+        self.assertEqual(res_dirty.returncode, 1)
+        self.assertIn('FAIL', res_dirty.stdout)
+
+        split_emb = self._write_text('split_emb.json', json.dumps({
+            **split_ver, 'params': GOOD_HARDWARE_READBACK,
+        }))
+        res_split = run_verify(split_emb, '--fw-info', str(fw_ok))
+        self.assertEqual(res_split.returncode, 1)
+        self.assertIn('FAIL', res_split.stdout)
+
 
 class Px4ConfigConsistencyTest(unittest.TestCase):
     def test_params_yaml_metadata_and_citations(self):
