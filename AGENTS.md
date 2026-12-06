@@ -5,12 +5,15 @@ odometry (Livox Mid-360S) plus GNSS, magnetometer, barometer, optical flow and r
 sent to PX4 EKF2 as external vision (EV). Platform: PX4 1.18, ROS 2 Jazzy, Ubuntu 24.04, Orin NX.
 
 ## Source of truth (highest first)
-1. `docs/spec/architecture_rev126.md` sections M1–M16: every definition, condition and threshold.
-2. `docs/icd/` (`params_m15.yaml`, `topics.yaml`, `icd_schema.json`): machine-readable copy of M15
+1. `docs/se/semp.md` and `docs/se/registers.yaml`: mission/ODD, system requirements (`REQ-*`),
+   budgets, assumptions, hazards and review governance (CI-guarded by `check_se_registers.py`).
+2. `docs/spec/architecture_rev126.md` sections M1–M16: architectural & mathematical solution.
+3. `docs/icd/` (`params_m15.yaml`, `topics.yaml`, `icd_schema.json`): machine-readable copy of M15
    and the ICD. CI checks code against it.
-3. `docs/adr/`: accepted changes to 1 or 2.
-4. Code.
-Other sections of the spec only point to M1–M16; when they disagree, M1–M16 wins.
+4. `docs/adr/`: accepted design changes to 2 or 3.
+5. Code.
+Architecture is the solution to requirements; when architecture/code conflicts with requirements,
+run impact analysis and escalate to the owner rather than weakening requirements.
 
 ## Before changing behaviour
 - [CRITICAL] Never invent a threshold. Read it from `docs/icd/params_m15.yaml`. A `TREO` value is
@@ -20,6 +23,12 @@ Other sections of the spec only point to M1–M16; when they disagree, M1–M16 
   is decided only by the quality predicates of M11.
 - [CRITICAL] Never read or tune on `datasets/manifests/heldout_set.yaml` data. TREO values are
   tuned on `tuning_set.yaml` only.
+- [CRITICAL] Never alter requirements or acceptance criteria to get PASS, self-approve
+  `RISK_ACCEPTED` hazards, or mark review findings `Verified Closed` without independent evidence
+  and owner approval.
+- [IMPORTANT] Every significant WP evaluates impacted requirements, assumptions, interfaces,
+  budgets and hazards in `docs/se/registers.yaml`; safety or recurring defects include tiered
+  Process RCA + preventive check (`.agents/skills/wp-implement/SKILL.md`).
 - [IMPORTANT] Every new formula ships with a numeric check or a unit test (finite difference
   error at most 1e-6 for Jacobians) in the same PR.
 
@@ -66,7 +75,7 @@ Use the `commit` and `pr` skills.
 
 ## CI
 - L0 (every PR): two builds (TSan; ASan + UBSan), unit tests, clang-format, clang-tidy, boundary,
-  real-time hot-loop and ICD/ADR checks. L1 (every PR): golden bag replay in lockstep.
+  real-time hot-loop, SE registers and ICD/ADR checks. L1 (every PR): golden bag replay in lockstep.
   L2 (nightly or label `ci:l2-sitl`): 3 Gazebo smoke scenarios. L3 (before a milestone tag):
   22 seeds on core-sim with zero failures plus 5–10 Gazebo seeds, every must-fail case reports FAIL.
 - GitHub Actions may be unavailable (billing). Then a red or missing CI run does not block the

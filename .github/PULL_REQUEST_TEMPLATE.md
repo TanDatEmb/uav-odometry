@@ -16,5 +16,5 @@
 ## Must-fail
 <!-- The deliberately wrong case and the FAIL it produced. -->
 
-## Risk
-<!-- Interface, timing, real-time and safety impact. -->
+## Risk & SE Impact
+<!-- Interface, timing, real-time, and safety impact; impacted REQ/BDG/ASM/HAZ IDs in docs/se/registers.yaml (or "N/A — trivial change"). If fixing a safety/review defect, include Process RCA (why existing process missed it + preventive action). -->

@@ -34,6 +34,9 @@ nhất giữa bản chỉ đạo và rev 126 đã chốt ở `docs/adr/ADR-0001-
 | WP-M0-08 | body_mask_calib 2D | M5, F5, D-f | đứng yên cạnh tường bị từ chối |
 | WP-M0-09 | odom_sim: ENV-A…H, Mid-360S có offset_time, fault_injector, harness, core_sim | N7, F15 | harness bắt được tiến trình chồng |
 | WP-M0-10 | Manifest tuning/held-out, tổng nghiệm thu Cổng Bậc 2, tag `m0.0` | M15, D-e | — |
+| WP-M0-11 | Quy trình SE tinh gọn (SEMP, Gap Analysis, `registers.yaml`, CI guard, ESER-002) | ESER-002, SEMP | Đóng finding/chấp nhận rủi ro thiếu bằng chứng hoặc vượt ngân sách phải báo TRƯỢT |
+
+> **Pilot áp dụng & cổng mở M1 (ESER-002):** `WP-M0-05` (OctVox/HKNN, thử được ngay trên máy dev) là WP thí điểm quy trình mới (kiểm chứng ngân sách sai số `ASM-03`, `BDG-04` và độ chụm bộ nhớ trước M1). Trước khi mở M1 phải chốt kiến trúc Navigation Integrity (`#16`), đóng `BDG-01`/`BDG-02` (`#14`), tách `S24`/`T_fail` (`#13`), và duy trì Hazard Register bay R&D (`HAZ-01..04`). Các phép thử cần phần cứng bay thật / Orin NX HIL gắn ở cổng M5.
 
 ## 3. M1 → M5 (mở sau Cổng Bậc 2)
 - M1 lõi LIO: math + FilterState + EsikfEstimator; ScanPreprocessor + BodyMask + ScanUndistort;
@@ -44,6 +47,6 @@ nhất giữa bản chỉ đạo và rev 126 đã chốt ở `docs/adr/ADR-0001-
 - M5 bền vững: OosmBuffer, Watchdog, TSD, τ_LI; health 1 Hz xuống GCS; chốt TREO trên tuning_set,
   đánh giá trên held-out; HIL; mở Bậc 3.
 
-## 4. CI
-L0 mỗi PR (≤ 10 phút), L1 mỗi PR (≤ 15 phút), L2 hàng đêm hoặc nhãn `ci:l2-sitl`, L3 trước tag mốc.
-Chi tiết ở `AGENTS.md` mục CI.
+## 4. Đánh giá kỹ thuật liên tục & CI
+- **4 lớp review kỹ thuật (ESER-002 §12):** (1) Mỗi PR/WP (Rule Bot, L0/L1, Codex, SE Impact); (2) Technical Health Review sau mỗi 3–5 WP (ngân sách, giả định, rủi ro); (3) Independent System Review tại cổng mỗi mốc M0–M5; (4) Review theo sự kiện / Post-Test / Post-Flight khi giả định bị bác bỏ, ngân sách vượt, hoặc xuất hiện lỗi lọt kiểm chứng.
+- **CI tự động:** L0 mỗi PR (≤ 10 phút), L1 mỗi PR (≤ 15 phút), L2 hàng đêm hoặc nhãn `ci:l2-sitl`, L3 trước tag mốc. Chi tiết ở `AGENTS.md` mục CI.

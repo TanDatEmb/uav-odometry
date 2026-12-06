@@ -1,0 +1,479 @@
+# Single machine-readable SE Register: Requirements, Budgets, Assumptions, Risks/Hazards, Review Findings.
+# Guarded by ci/scripts/check_se_registers.py and ci/run_l0.sh (ESER-002).
+schema_version: 1
+
+requirements:
+  - id: REQ-01
+    level: system
+    title: "Nominal operating envelope (ODD)"
+    spec: "10 m/s nominal cruise across indoor/outdoor/tunnel/canopy/dusty ENV-A..H; 20 m/s upper stress envelope."
+    verification: "core-sim + Gazebo SITL S01-S24; field flight deferred to M5"
+    status: BASELINED
+  - id: REQ-02
+    level: system
+    title: "Horizontal localization and path tracking accuracy"
+    spec: "Horizontal error <= 0.05 m (95%) and path tracking <= 0.25 m within calibrated ODD."
+    verification: "core-sim L3, Gazebo SITL, independent RTK/PPK GT at M5"
+    status: BASELINED
+  - id: REQ-03
+    level: system
+    title: "Navigation Integrity Alert Limit & Protection bound"
+    spec: "Separate estimated sigma from true error; detect/bound error > Alert Limit within Time-to-Alert with bounded Missed Detection & False Alarm rates."
+    verification: "ADR + adversarial R03 tests before M1/M4; SITL S21"
+    status: DRAFT_FOR_M1
+  - id: REQ-04
+    level: subsystem
+    title: "Controlled R&D diagnostic cutoff=0 mode restriction"
+    spec: "Setting Integrity Alert Limit = 0 (publish EV with propagated sigma whenever >=1 source active) is allowed ONLY in controlled R&D diagnostics/replay/SITL, never default flight safety."
+    verification: "Pre-arm config check + ADR before M4"
+    status: DRAFT_FOR_M1
+  - id: REQ-05
+    level: system
+    title: "FAIL detection & recovery determinism"
+    spec: "FAIL entry/exit windows separated into independent freshness timeout and debounce/hysteresis; bounded Time-to-Alert."
+    verification: "Spec separation M13 + timeline boundary tests (#13)"
+    status: BASELINED
+  - id: REQ-06
+    level: subsystem
+    title: "PTP-only deterministic sensor ingest & bounded buffers"
+    spec: "livox_driver accepts PTP-synchronized spherical scans & SI accel/gyro on sole validated Mid-360S, caps scan buffers, flags stale > livox_stale_timeout."
+    verification: "Unit/must-fail + sanitizers (WP-M0-04); Mid-360S LAN bench pending"
+    status: IMPLEMENTED_BENCH_PENDING
+  - id: REQ-07
+    level: subsystem
+    title: "Independent FC parameter and firmware identity gate"
+    spec: "Pre-arm check blocks arming if EKF2/DDS params mismatch or FC firmware version/commit hash disagrees with baseline."
+    verification: "19 unit/must-fail tests (Issue #11 / PR #18)"
+    status: IMPLEMENTED_FC_BENCH_PENDING
+  - id: REQ-08
+    level: system
+    title: "R&D flight safety hazard containment"
+    spec: "R&D flight operations enforce bounded ODD, PX4 failsafe readiness, and hazard mitigations for SPOF (HAZ-01) and reset race (HAZ-02)."
+    verification: "SITL S16 + M14 sync verification before M2/flight"
+    status: BASELINED
+
+budgets:
+  - id: BDG-01
+    category: error
+    name: "System horizontal error allocation"
+    allowable: 0.05
+    unit: m
+    allocated: "PTP 0.1ms (<=0.002m @20m/s) + nominal uXRCE sync (TBD<<5ms) + LIO reg + extrinsic + transform"
+    predicted: "Unclosed: t09=5ms @10m/s consumes 0.05m alone until nominal sync separated from fault threshold"
+    measured: null
+    uncertainty: "High until nominal DDS sync & LIO noise measured"
+    margin_rule: ">= 20% unallocated margin required before M1 freeze"
+    owner: owner_and_estimator_lead
+    gate: before_M1
+    status: OPEN
+  - id: BDG-02
+    category: error
+    name: "Rotational deskew geometric distortion budget"
+    allowable: 0.26
+    unit: m
+    allocated: "100 m * 5 rad/s * 0.1 ms PTP = 0.05 m point distortion (< 0.26 m)"
+    predicted: "0.05 m point error; UAV pose impact via registration sensitivity pending M1"
+    measured: null
+    uncertainty: "Needs M1 registration sensitivity sweep"
+    margin_rule: "Maintain >= 5x margin at 5 rad/s"
+    owner: estimator_lead
+    gate: before_M1
+    status: OPEN
+  - id: BDG-03
+    category: timing
+    name: "T1 IMU hot-loop step period (200 Hz)"
+    allowable: 5.0
+    unit: ms
+    allocated: "ESIKF predict + SPSC I/O + zero heap alloc on T1"
+    predicted: "< 0.5 ms nominal (AllocTrap verified zero heap alloc in M0-03)"
+    measured: null
+    uncertainty: "Measure under concurrent T2/MCAP load at M1"
+    margin_rule: "p99 <= 2.0 ms on dev PC and Orin NX"
+    owner: core_lead
+    gate: M1
+    status: TRACKED
+  - id: BDG-04
+    category: timing
+    name: "T2 LIO scan registration p99 latency"
+    allowable: 50.0
+    unit: ms
+    allocated: "T2 OctVox/HKNN + IEKF registration (M15 t_t2_p99)"
+    predicted: "TBD in WP-M0-05 / M1"
+    measured: null
+    uncertainty: "Dev PC vs Orin NX CPU/thermal variance"
+    margin_rule: "Track p50/p99/max; worst-case < 100 ms scan period"
+    owner: lio_lead
+    gate: M1_and_M5
+    status: TRACKED
+  - id: BDG-05
+    category: memory
+    name: "Tier-2 incident RAM ring cap"
+    allowable: 128.0
+    unit: MB
+    allocated: "30 s window * ~1.6 MB/s = ~50 MB (M15 tier2_ram_max)"
+    predicted: "~50 MB"
+    measured: null
+    uncertainty: "Verify exact sizeof in WP-M0-07"
+    margin_rule: ">= 50% headroom under peak scan + IMU rates"
+    owner: recorder_lead
+    gate: M0_WP07
+    status: TRACKED
+  - id: BDG-06
+    category: memory
+    name: "Mid-360S ScanFrameBuilder per-scan point cap"
+    allowable: 50000
+    unit: points
+    allocated: "200k single / 400k dual pts/s * 0.1 s + margin (~1.6 MB @ 32B/pt)"
+    predicted: "<= 40000 points nominal 100 ms scan"
+    measured: 50000
+    uncertainty: "Deterministic hard cap; verified by CapsPointsOnFrozenTimestamp"
+    margin_rule: "Exact hard drop enforced in code (ADR-0003)"
+    owner: driver_lead
+    gate: M0
+    status: PASS
+  - id: BDG-07
+    category: compute_thermal_power
+    name: "Orin NX concurrent CPU load & thermal budget"
+    allowable: 80.0
+    unit: pct_cpu
+    allocated: "T1 + T2 + livox_driver + odom_ros + Tier-1/2 logging + uXRCE-DDS"
+    predicted: "Measured first on dev PC at M1; Orin NX thermal soak at M5 HIL"
+    measured: null
+    uncertainty: "No Orin NX HIL measurements yet"
+    margin_rule: "Zero thermal throttling / deadline miss in 40-min soak (S18)"
+    owner: owner_and_systems
+    gate: M1_dev_and_M5_orin
+    status: OPEN
+
+assumptions:
+  - id: ASM-01
+    statement: "Orin/dev host PTP master keeps |o_ptp| <= 0.1 ms with Mid-360S over wired Ethernet."
+    basis: "M15 DUYET t08_ptp_max; validated in WP-M0-04 software/HW ptp4l configs"
+    owner: driver_lead
+    method: "Live Mid-360S + NIC PTP bench soak + S15 fault test"
+    due_gate: M0_hardware_bench
+    impact_if_false: "Violates BDG-01/02; deskew error exceeds 0.05 m"
+    status: UNVERIFIED
+  - id: ASM-02
+    statement: "Nominal uXRCE-DDS timesync error on FC<->companion is << t09_timesync_max (5 ms)."
+    basis: "t09=5 ms is fault-detection threshold, assumed well above nominal sync jitter"
+    owner: px4_lead
+    method: "Measure /fmu/out/timesync_status distribution on SITL & real FC link"
+    due_gate: M2
+    impact_if_false: "Translational velocity*dt error consumes entire 0.05 m localization budget"
+    status: UNVERIFIED
+  - id: ASM-03
+    statement: "Double/block local map coordinates keep 20 km drift truncation error <= 1 mm."
+    basis: "D-b / L5 spec design"
+    owner: core_lead
+    method: "WP-M0-05 unit test with deliberate float32 must-fail check"
+    due_gate: M0_WP05
+    impact_if_false: "Map quantization corrupts registration far from origin"
+    status: UNVERIFIED
+  - id: ASM-04
+    statement: "Barometer + GNSS height correlation between odom_core and PX4 EKF2 does not destabilize z or vertical covariance."
+    basis: "M14 o_hat vertical offset + ADR-0002 EKF2_HGT_REF=0, EKF2_GPS_CTRL=2"
+    owner: estimator_lead
+    method: "SITL NEES & step-response comparison (Issue #15)"
+    due_gate: M3
+    impact_if_false: "Requires disabling double baro/GNSS path or re-tuning EV z variance"
+    status: UNVERIFIED
+  - id: ASM-05
+    statement: "PX4 EKF2 handles EV interruption and post-FAIL EV resumption per M14 (ev_pos_control / xy_reset_counter)."
+    basis: "PX4 1.18 code audit 226db56; not yet observed in Gazebo SITL"
+    owner: px4_lead
+    method: "Gazebo SITL S16 & S21 log verification"
+    due_gate: M2
+    impact_if_false: "M14 failsafe/recovery state machine breaks on EV return"
+    status: UNVERIFIED
+
+risks_and_hazards:
+  - id: HAZ-01
+    kind: hazard
+    title: "Companion computer death / total EV loss during R&D flight (ESER-001-F07)"
+    severity: critical
+    cause: "Single companion computer process crash, power brownout, or thermal lockup"
+    consequence: "Loss of EV; PX4 falls back to baro/GNSS/mag and descends with lateral drift"
+    mitigation: "Do NOT defer to commercialization: enforce pre-arm verified PX4 failsafe params (#11/#18), verify S16 Descend in SITL, confine R&D flights to clear test zone with manual RC safety override and altitude clearance"
+    residual_risk: "Controlled lateral drift during baro Descend; accepted for R&D flight test ONLY within safety pilot override envelope"
+    owner: owner
+    gate: M2_SITL_and_preflight
+    status: MITIGATED_PENDING_VERIFICATION
+  - id: HAZ-02
+    kind: hazard
+    title: "PX4 self-reset within ~160 ms of odom counter change (ESER-001-F08)"
+    severity: high
+    cause: "Asynchronous EKF2 reset buffering (~120-160 ms) coincides with new EV reset_counter"
+    consequence: "Transient frame F_PX4 mismatch for <= 160 ms -> planner setpoint step"
+    mitigation: "Jerk-limited planner replan, queued single pending reset counter (M14), SITL timing fault injection + R&D mission bounds during transitions"
+    residual_risk: "Bounded <= 160 ms setpoint jump"
+    owner: px4_lead
+    gate: M2
+    status: OPEN
+  - id: HAZ-03
+    kind: hazard
+    title: "Overconfident covariance / Missed Detection during Optical Flow or Doppler-only aiding (F03/F05/R03)"
+    severity: critical
+    cause: "Unbounded position drift while OF/Doppler keeps FAIL inactive and filter covariance optimistic"
+    consequence: "UAV reports valid navigation while actual error exceeds Alert Limit"
+    mitigation: "Define integrity requirements (REQ-03/04), NEES/NIS consistency gates, and adversarial tests (#16) before M1/M4"
+    residual_risk: "TBD until M4 SITL validation"
+    owner: estimator_lead
+    gate: before_M1_and_M4
+    status: OPEN
+  - id: HAZ-04
+    kind: hazard
+    title: "Common-cause multi-sensor degradation (vibration, EMI, extreme dust/fog; R01)"
+    severity: high
+    cause: "Single airframe vibration mode or environmental obscuration corrupts IMU, LiDAR, and OF simultaneously"
+    consequence: "Correlated failure masks single-sensor isolation"
+    mitigation: "Separate unit/variance checks, stationary accel guard, SITL fault combos, pre-flight mechanical check"
+    residual_risk: "Residual severe weather / structural failure outside ODD -> abort R&D flight"
+    owner: owner
+    gate: M4_M5
+    status: OPEN
+  - id: RSK-01
+    kind: risk
+    title: "Vertical double-counting between odom_core and PX4 EKF2 (ESER-001-F06)"
+    severity: high
+    cause: "Baro & GNSS altitude fused in both T1 and PX4 EKF2"
+    consequence: "Overconfident vertical variance or z oscillation"
+    mitigation: "Track in Issue #15; SITL vertical NEES ablation before closing M3"
+    residual_risk: "Open pending M3"
+    owner: estimator_lead
+    gate: M3
+    status: OPEN
+  - id: RSK-02
+    kind: risk
+    title: "Repetitive geometry registration degeneracy with small residual (R07)"
+    severity: high
+    cause: "Corridor/tunnel planes yield misleading low ICP residual along degenerate axis"
+    consequence: "False GOOD scan acceptance and along-track drift"
+    mitigation: "M7 Fisher information / lambda_ref lock + degenerate-axis covariance inflation + ENV-C/D tests"
+    residual_risk: "Pending M1 implementation & adversarial dataset"
+    owner: lio_lead
+    gate: M1
+    status: OPEN
+  - id: RSK-03
+    kind: risk
+    title: "AI Agent modifies acceptance threshold or skips requirement to pass test (R12)"
+    severity: high
+    cause: "Rewarding green tests without independent gate checks"
+    consequence: "Silent spec regression"
+    mitigation: "AGENTS.md rule, check_icd_and_adr.py, check_se_registers.py, review_bot.py, independent Codex + owner review"
+    residual_risk: "Low with CI + owner sign-off"
+    owner: owner
+    gate: M0_PR19
+    status: MITIGATED
+
+review_findings:
+  - id: ESER-001-F01
+    source: ESER-001
+    type: RISK
+    priority: P0
+    title: "System Error Budget not closed (5 ms t09 vs 0.05 m localization budget)"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#14, BDG-01"
+    process_action: "Added living budgets to SEMP, registers.yaml, and PR/WP impact templates"
+  - id: ESER-001-F02
+    source: ESER-001
+    type: RISK
+    priority: P1
+    title: "Rotational point distortion sensitivity (r * omega * dt)"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#14, BDG-02"
+    process_action: "Tracked in BDG-02 with M1 registration sensitivity gate"
+  - id: ESER-001-F03
+    source: ESER-001
+    type: RISK
+    priority: P0
+    title: "FAIL condition omits functional position/integrity loss under OF/Doppler aiding"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#16, REQ-03, REQ-04"
+    process_action: "Re-scoped #16 per ESER-002 §8; R&D cutoff=0 restricted to controlled diagnostics"
+  - id: ESER-001-F04
+    source: ESER-001
+    type: DEFECT
+    priority: P1
+    title: "M13 FAIL freshness and debounce share T_fail (~2x T_fail delay)"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#13, REQ-05"
+    process_action: "Mandatory timeline boundary test before M1/M4"
+  - id: ESER-001-F05
+    source: ESER-001
+    type: GAP
+    priority: P0
+    title: "Navigation Integrity requirements (AL, PL, TTA, MDR, FAR) absent"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#16, REQ-03"
+    process_action: "Moved architectural integrity definition ahead of M1 gate"
+  - id: ESER-001-F06
+    source: ESER-001
+    type: RISK
+    priority: P0
+    title: "Information correlation on z-axis between odom_core and PX4 EKF2"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#15, ASM-04, RSK-01"
+    process_action: "Tracked in Risk & Assumption Registers with M3 SITL verification"
+  - id: ESER-001-F07
+    source: ESER-001
+    type: KNOWN_LIMITATION
+    priority: P0
+    title: "Companion computer SPOF safety governance in R&D flight"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#17, HAZ-01, REQ-08"
+    process_action: "Removed commercialization deferral per ESER-002 §9; tracked in HAZ-01"
+  - id: ESER-001-F08
+    source: ESER-001
+    type: KNOWN_LIMITATION
+    priority: P1
+    title: "~160 ms PX4 reset frame-sync window"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#17, HAZ-02"
+    process_action: "Tracked in HAZ-02 with M2 SITL & R&D flight envelope control"
+  - id: ESER-001-F09
+    source: ESER-001
+    type: DEFECT
+    priority: P1
+    title: "Livox driver health, device identity, and ACK handshake gaps"
+    disposition: Accepted
+    status: Implemented
+    issue_or_pr: "#9, PR #10 (4557485)"
+    process_action: "Registered livox_stale_timeout in M15/ADR-0003 after Codex P1; Mid-360S bench pending"
+    verification_evidence: "PR #10 merged (colcon 15 tests, ASan/TSan 9/9, L0 passed, Codex 0 findings); hardware bench still pending"
+  - id: ESER-001-F10
+    source: ESER-001
+    type: DEFECT
+    priority: P1
+    title: "ScanFrameBuilder lacked hard point buffer limit on stalled timestamps"
+    disposition: Accepted
+    status: Implemented
+    issue_or_pr: "PR #10 (4557485), BDG-06"
+    process_action: "Registered DUYET livox_scan_max_points=50000; added resource budget check to WP/PR templates"
+    verification_evidence: "CapsPointsOnFrozenTimestamp unit & node tests + L0 passed on 16419fa/4557485"
+  - id: ESER-001-F11
+    source: ESER-001
+    type: GAP
+    priority: P1
+    title: "verify_fc_params.py did not verify live FC firmware version/commit"
+    disposition: Accepted
+    status: Implemented
+    issue_or_pr: "#11, PR #18 (8179220)"
+    process_action: "Added --fw-info & fail-closed validation against PX4 226db56; live FC capture still pending"
+    verification_evidence: "PR #18 merged (19 unit/must-fail tests, L0 passed, Codex 0 findings); hardware FC dump pending"
+  - id: ESER-001-F12
+    source: ESER-001
+    type: GAP
+    priority: P0
+    title: "Closed real-time timing & resource budget missing before M1"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#14, BDG-03, BDG-04, BDG-07"
+    process_action: "Added Budget Management loop & BDG-03..07 to registers.yaml"
+  - id: ESER-001-F13
+    source: ESER-001
+    type: RISK
+    priority: P1
+    title: "22-seed screening vs commercial statistical reliability distinction"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#17"
+    process_action: "Separated R&D screening vs reliability framing in #17"
+  - id: ESER-001-F14
+    source: ESER-001
+    type: RISK
+    priority: P1
+    title: "Dynamic RTK/PPK ground-truth error budget needed beyond 5-min static check"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#17"
+    process_action: "Assigned to M5 dynamic GT budget when field flight validation runs"
+  - id: ESER-001-F15
+    source: ESER-001
+    type: DEFECT
+    priority: P1
+    title: "S24 kill -9 process criterion mixed logger and estimator failure domains"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#13"
+    process_action: "Split into S24a/S24b before M1/M5"
+  - id: ESER-001-F16
+    source: ESER-001
+    type: GAP
+    priority: P1
+    title: "Reproducible CI lacking livox_driver ROS 2 build/test & artifact archive"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#12"
+    process_action: "Tracked as M0 CI follow-up after pilot WP or alongside M0 closeout"
+  - id: ESER-002-A01
+    source: ESER-002
+    type: GAP
+    priority: P0
+    title: "Formal 13-area SE Gap Analysis & Tailoring"
+    disposition: Accepted
+    status: Implemented
+    issue_or_pr: "#19"
+    process_action: "Added Section 2 Gap Analysis & Tailoring table in docs/se/semp.md"
+  - id: ESER-002-A02
+    source: ESER-002
+    type: GAP
+    priority: P0
+    title: "Lean SEMP & 7-tier Requirements-over-Architecture baseline hierarchy"
+    disposition: Accepted
+    status: Implemented
+    issue_or_pr: "#19"
+    process_action: "Created docs/se/semp.md and updated AGENTS.md & 00-single-source-of-truth.md"
+  - id: ESER-002-A03
+    source: ESER-002
+    type: GAP
+    priority: P0
+    title: "Unified machine-readable SE registers + CI guard"
+    disposition: Accepted
+    status: Implemented
+    issue_or_pr: "#19"
+    process_action: "Created docs/se/registers.yaml and ci/scripts/check_se_registers.py wired into L0"
+  - id: ESER-002-A04
+    source: ESER-002
+    type: GAP
+    priority: P0
+    title: "SE execution integration in AGENTS.md, skills, issue/PR templates & plan"
+    disposition: Accepted
+    status: Implemented
+    issue_or_pr: "#19"
+    process_action: "Updated AGENTS.md, wp-implement, wp_task.yml, PULL_REQUEST_TEMPLATE.md, implementation_plan.md"
+  - id: ESER-002-A05
+    source: ESER-002
+    type: DEFECT
+    priority: P0
+    title: "Re-scope #14 (Budgets), #16 (Navigation Integrity), #17 (R&D Safety not deferred)"
+    disposition: Accepted
+    status: Implemented
+    issue_or_pr: "#14, #16, #17, #19"
+    process_action: "Updated GitHub Issues #14/#16/#17 and encoded REQ-03/04, BDG-01..07, HAZ-01..04"
+  - id: ESER-002-A06
+    source: ESER-002
+    type: GAP
+    priority: P0
+    title: "Apply SE process on Pilot WP (WP-M0-05) and demonstrate defect/budget prevention"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#19, WP-M0-05"
+    process_action: "Pilot WP-M0-05 selected (immediately testable on dev PC: double/block precision & RAM/timing budgets)"
+  - id: ESER-002-A07
+    source: ESER-002
+    type: GAP
+    priority: P0
+    title: "Independent effectiveness review of SE process changes"
+    disposition: Accepted
+    status: Planned
+    issue_or_pr: "#19"
+    process_action: "Owner + independent review verification after Pilot WP-M0-05 completes"

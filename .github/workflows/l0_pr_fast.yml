@@ -21,6 +21,7 @@ jobs:
       - run: python3 ci/scripts/check_boundaries.py
       - run: python3 ci/scripts/check_rt_hotloop.py
       - run: python3 ci/scripts/check_icd_and_adr.py --base "origin/${{ github.base_ref || 'main' }}"
+      - run: python3 ci/scripts/check_se_registers.py
       - run: |
           files=$(git ls-files 'odom_core/*.[ch]pp' 'livox_driver/*.[ch]pp' 'odom_ros/*.[ch]pp')
           [ -z "$files" ] || clang-format --dry-run -Werror $files

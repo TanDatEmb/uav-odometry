@@ -19,6 +19,8 @@ step "real-time hot paths"
 python3 ci/scripts/check_rt_hotloop.py
 step "ICD schema and ADR guard (base ${BASE})"
 python3 ci/scripts/check_icd_and_adr.py --base "${BASE}"
+step "SE registers and closure governance"
+python3 ci/scripts/check_se_registers.py
 
 step "clang-format"
 mapfile -t SRC < <(git ls-files 'odom_core/*.hpp' 'odom_core/*.cpp' 'livox_driver/*.hpp' \
