@@ -1,0 +1,153 @@
+// Alloc-trap test (rule 10 / WP-M0-03): proves hot-path primitives perform zero heap
+// allocations and proves the trap catches an intentional `new` (must-fail).
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <cstdlib>
+#include <new>
+
+#include "odom_core/health/perf_counter.hpp"
+#include "odom_core/types/frames.hpp"
+#include "odom_core/types/icd_structs.hpp"
+#include "odom_core/types/result.hpp"
+#include "odom_core/types/seqlock.hpp"
+#include "odom_core/types/spsc_queue.hpp"
+#include "odom_core/types/timestamps.hpp"
+
+namespace
+{
+
+thread_local bool g_trap_armed = false;
+thread_local std::size_t g_alloc_count = 0U;
+std::atomic<std::uintptr_t> g_escape_sink{0U};
+
+void * tracked_alloc(std::size_t sz) noexcept
+{
+  if (g_trap_armed) {
+    ++g_alloc_count;
+  }
+  return std::malloc(sz == 0U ? 1U : sz);
+}
+
+void * tracked_aligned_alloc(std::size_t sz, std::align_val_t al) noexcept
+{
+  if (g_trap_armed) {
+    ++g_alloc_count;
+  }
+  const std::size_t align = static_cast<std::size_t>(al);
+  const std::size_t eff_align = align < sizeof(void *) ? sizeof(void *) : align;
+  void * ptr = nullptr;
+  if (posix_memalign(&ptr, eff_align, sz == 0U ? 1U : sz) != 0) {
+    return nullptr;
+  }
+  return ptr;
+}
+
+struct AllocTrapScope
+{
+  AllocTrapScope() noexcept
+  {
+    g_alloc_count = 0U;
+    g_trap_armed = true;
+  }
+  ~AllocTrapScope() noexcept { g_trap_armed = false; }
+  [[nodiscard]] std::size_t allocations() const noexcept { return g_alloc_count; }
+};
+
+__attribute__((noinline)) int * allocate_for_must_fail()
+{
+  int * ptr = new int(42);
+  g_escape_sink.store(reinterpret_cast<std::uintptr_t>(ptr), std::memory_order_relaxed);
+  return ptr;
+}
+
+}  // namespace
+
+void * operator new(std::size_t sz)
+{
+  void * ptr = tracked_alloc(sz);
+  if (ptr == nullptr) {
+    throw std::bad_alloc();
+  }
+  return ptr;
+}
+void * operator new[](std::size_t sz) { return ::operator new(sz); }
+void * operator new(std::size_t sz, const std::nothrow_t &) noexcept { return tracked_alloc(sz); }
+void * operator new[](std::size_t sz, const std::nothrow_t &) noexcept { return tracked_alloc(sz); }
+void * operator new(std::size_t sz, std::align_val_t al)
+{
+  void * ptr = tracked_aligned_alloc(sz, al);
+  if (ptr == nullptr) {
+    throw std::bad_alloc();
+  }
+  return ptr;
+}
+void * operator new[](std::size_t sz, std::align_val_t al) { return ::operator new(sz, al); }
+void * operator new(std::size_t sz, std::align_val_t al, const std::nothrow_t &) noexcept
+{
+  return tracked_aligned_alloc(sz, al);
+}
+void * operator new[](std::size_t sz, std::align_val_t al, const std::nothrow_t &) noexcept
+{
+  return tracked_aligned_alloc(sz, al);
+}
+void operator delete(void * ptr) noexcept { std::free(ptr); }
+void operator delete[](void * ptr) noexcept { std::free(ptr); }
+void operator delete(void * ptr, std::size_t) noexcept { std::free(ptr); }
+void operator delete[](void * ptr, std::size_t) noexcept { std::free(ptr); }
+void operator delete(void * ptr, const std::nothrow_t &) noexcept { std::free(ptr); }
+void operator delete[](void * ptr, const std::nothrow_t &) noexcept { std::free(ptr); }
+void operator delete(void * ptr, std::align_val_t) noexcept { std::free(ptr); }
+void operator delete[](void * ptr, std::align_val_t) noexcept { std::free(ptr); }
+void operator delete(void * ptr, std::size_t, std::align_val_t) noexcept { std::free(ptr); }
+void operator delete[](void * ptr, std::size_t, std::align_val_t) noexcept { std::free(ptr); }
+
+namespace
+{
+
+using namespace uav_odom::types;
+using uav_odom::health::PerfCounter;
+
+TEST(AllocTrap, HotPathZeroAllocations)
+{
+  SpscQueue<ImuSample, 16U> q;
+  SeqLock<HealthSnapshot> lock;
+  PerfCounter perf{DurationNs{5'000'000}};
+  Transform<FrameO, FrameI> tf{};
+  Vec3<FrameI> v{{1.0, 2.0, 3.0}};
+
+  const AllocTrapScope trap;
+  for (int i = 0; i < 64; ++i) {
+    ImuSample s{};
+    s.t_sample_ns = CoreTimeNs{i + 1};
+    ASSERT_EQ(q.try_push(s), ErrorCode::kOk);
+    ImuSample out{};
+    ASSERT_EQ(q.try_pop(out), ErrorCode::kOk);
+
+    HealthSnapshot h{};
+    h.t_pub_ns = out.t_sample_ns;
+    lock.write(h);
+    HealthSnapshot h_out{};
+    ASSERT_TRUE(lock.try_read(h_out));
+
+    perf.record(DurationNs{100'000});
+    ASSERT_GT(perf.snapshot().count, 0U);
+
+    const auto p_o = tf * v;
+    ASSERT_TRUE(Result<double>::ok(p_o.x()).is_ok());
+  }
+  EXPECT_EQ(trap.allocations(), 0U);
+}
+
+TEST(AllocTrap, MustFailDetectsHeapAllocation)
+{
+  const AllocTrapScope trap;
+  int * ptr = allocate_for_must_fail();
+  const std::size_t caught = trap.allocations();
+  delete ptr;
+  EXPECT_GT(caught, 0U);
+}
+
+}  // namespace

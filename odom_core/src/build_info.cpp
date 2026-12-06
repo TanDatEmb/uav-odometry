@@ -1,5 +1,10 @@
 #include "odom_core/build_info.hpp"
 
+#include "odom_core/health/perf_counter.hpp"
+#include "odom_core/types/icd_structs.hpp"
+#include "odom_core/types/params_generated.hpp"
+#include "odom_core/types/seqlock.hpp"
+
 namespace uav_odom
 {
 

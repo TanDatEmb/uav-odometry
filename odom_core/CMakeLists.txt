@@ -27,10 +27,18 @@ endif()
 add_compile_options(${ODOM_SAN_FLAGS})
 add_link_options(${ODOM_SAN_FLAGS})
 
-add_library(odom_core src/build_info.cpp)
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(ODOM_GEN_INC "${CMAKE_CURRENT_BINARY_DIR}/generated/include")
+set(ODOM_PARAMS_HDR "${ODOM_GEN_INC}/odom_core/types/params_generated.hpp")
+add_custom_command(OUTPUT "${ODOM_PARAMS_HDR}"
+  COMMAND ${Python3_EXECUTABLE} "${CMAKE_CURRENT_SOURCE_DIR}/../ci/scripts/gen_params.py"
+    --input "${CMAKE_CURRENT_SOURCE_DIR}/../docs/icd/params_m15.yaml" --output "${ODOM_PARAMS_HDR}"
+  DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../docs/icd/params_m15.yaml"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../ci/scripts/gen_params.py")
+add_library(odom_core src/build_info.cpp "${ODOM_PARAMS_HDR}")
 add_library(odom_core::odom_core ALIAS odom_core)
 target_include_directories(odom_core PUBLIC
-  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
+  $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<BUILD_INTERFACE:${ODOM_GEN_INC}>
   $<INSTALL_INTERFACE:include>)
 target_compile_options(odom_core PRIVATE ${ODOM_CORE_FLAGS})
 target_compile_definitions(odom_core PUBLIC
@@ -39,13 +47,18 @@ target_compile_definitions(odom_core PUBLIC
 if(ODOM_BUILD_TESTS)
   enable_testing()
   find_package(GTest REQUIRED)
-  add_executable(odom_core_tests test/test_build_info.cpp)
+  add_executable(odom_core_tests test/test_build_info.cpp test/test_types_and_concurrency.cpp)
   # Tests may use exceptions (gtest); the library itself may not.
   target_compile_options(odom_core_tests PRIVATE -Wall -Wextra -Werror)
   target_link_libraries(odom_core_tests PRIVATE odom_core GTest::gtest_main)
+  add_executable(odom_core_alloc_trap_tests test/test_alloc_trap.cpp)
+  target_compile_options(odom_core_alloc_trap_tests PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(odom_core_alloc_trap_tests PRIVATE odom_core GTest::gtest_main)
   include(GoogleTest)
   gtest_discover_tests(odom_core_tests)
+  gtest_discover_tests(odom_core_alloc_trap_tests)
 endif()
 
 install(TARGETS odom_core EXPORT odom_coreTargets ARCHIVE DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)
+install(FILES "${ODOM_PARAMS_HDR}" DESTINATION include/odom_core/types)

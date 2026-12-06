@@ -32,7 +32,7 @@ jobs:
         preset: [tsan, asan-ubsan]
     steps:
       - uses: actions/checkout@v4
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build libgtest-dev clang-tidy
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends cmake ninja-build libgtest-dev clang-tidy python3-yaml
       - working-directory: odom_core
         run: |
           cmake --preset ${{ matrix.preset }}
