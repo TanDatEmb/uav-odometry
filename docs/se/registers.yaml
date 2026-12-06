@@ -56,8 +56,10 @@ budgets:
   - id: BDG-01
     category: error
     name: "System horizontal error allocation"
+    maturity: DUYET
     allowable: 0.05
     unit: m
+    source_ref: "M15 approved localization budget (0.05 m)"
     allocated: "PTP 0.1ms (<=0.002m @20m/s) + nominal uXRCE sync (TBD<<5ms) + LIO reg + extrinsic + transform"
     predicted: "Unclosed: t09=5ms @10m/s consumes 0.05m alone until nominal sync separated from fault threshold"
     measured: null
@@ -69,8 +71,10 @@ budgets:
   - id: BDG-02
     category: error
     name: "Rotational deskew geometric distortion budget"
+    maturity: DUYET
     allowable: 0.26
     unit: m
+    source_ref: "M15 t08_ptp_max basis (< 0.26 m)"
     allocated: "100 m * 5 rad/s * 0.1 ms PTP = 0.05 m point distortion (< 0.26 m)"
     predicted: "0.05 m point error; UAV pose impact via registration sensitivity pending M1"
     measured: null
@@ -82,8 +86,10 @@ budgets:
   - id: BDG-03
     category: timing
     name: "T1 IMU hot-loop step period (200 Hz)"
+    maturity: DUYET
     allowable: 5.0
     unit: ms
+    source_ref: "M13 200 Hz T1 IMU period (5 ms)"
     allocated: "ESIKF predict + SPSC I/O + zero heap alloc on T1"
     predicted: "< 0.5 ms nominal (AllocTrap verified zero heap alloc in M0-03)"
     measured: null
@@ -95,22 +101,26 @@ budgets:
   - id: BDG-04
     category: timing
     name: "T2 LIO scan registration p99 latency"
+    param_ref: t_t2_p99
+    maturity: TREO
     allowable: 50.0
     unit: ms
-    allocated: "T2 OctVox/HKNN + IEKF registration (M15 t_t2_p99)"
+    allocated: "T2 OctVox/HKNN + IEKF registration (M15 TREO t_t2_p99; diagnostic only)"
     predicted: "TBD in WP-M0-05 / M1"
     measured: null
     uncertainty: "Dev PC vs Orin NX CPU/thermal variance"
-    margin_rule: "Track p50/p99/max; worst-case < 100 ms scan period"
+    margin_rule: "Diagnostic until t_t2_p99 promoted to DUYET via ADR"
     owner: lio_lead
     gate: M1_and_M5
     status: TRACKED
   - id: BDG-05
     category: memory
     name: "Tier-2 incident RAM ring cap"
+    param_ref: tier2_ram_max
+    maturity: DUYET
     allowable: 128.0
     unit: MB
-    allocated: "30 s window * ~1.6 MB/s = ~50 MB (M15 tier2_ram_max)"
+    allocated: "30 s window * ~1.6 MB/s = ~50 MB (M15 DUYET tier2_ram_max)"
     predicted: "~50 MB"
     measured: null
     uncertainty: "Verify exact sizeof in WP-M0-07"
@@ -121,6 +131,8 @@ budgets:
   - id: BDG-06
     category: memory
     name: "Mid-360S ScanFrameBuilder per-scan point cap"
+    param_ref: livox_scan_max_points
+    maturity: DUYET
     allowable: 50000
     unit: points
     allocated: "200k single / 400k dual pts/s * 0.1 s + margin (~1.6 MB @ 32B/pt)"
@@ -133,14 +145,16 @@ budgets:
     status: PASS
   - id: BDG-07
     category: compute_thermal_power
-    name: "Orin NX concurrent CPU load & thermal budget"
-    allowable: 80.0
-    unit: pct_cpu
+    name: "Orin NX concurrent compute, thermal & power budget"
+    maturity: TARGET_TBD
+    allowable: null
+    unit: pct_cpu_and_C
+    source_ref: "M16 tracks logger t_log_cpu_max=0.05 (TREO); full Orin NX cap unestablished pending profiling + ADR"
     allocated: "T1 + T2 + livox_driver + odom_ros + Tier-1/2 logging + uXRCE-DDS"
-    predicted: "Measured first on dev PC at M1; Orin NX thermal soak at M5 HIL"
+    predicted: "Measured first on dev PC at M1; Orin NX thermal soak & limit freeze at M5 HIL"
     measured: null
     uncertainty: "No Orin NX HIL measurements yet"
-    margin_rule: "Zero thermal throttling / deadline miss in 40-min soak (S18)"
+    margin_rule: "Establish numeric limit in params_m15.yaml + ADR after M1/M5 profiling; zero thermal throttling"
     owner: owner_and_systems
     gate: M1_dev_and_M5_orin
     status: OPEN

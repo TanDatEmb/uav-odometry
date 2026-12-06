@@ -10,7 +10,8 @@ SECTIONS = ('requirements', 'budgets', 'assumptions', 'risks_and_hazards', 'revi
 REQ_LEVELS = {'system', 'subsystem'}
 REQ_STATUS = {'BASELINED', 'DRAFT_FOR_M1', 'IMPLEMENTED_BENCH_PENDING',
               'IMPLEMENTED_FC_BENCH_PENDING', 'VERIFIED'}
-BDG_STATUS = {'OPEN', 'TRACKED', 'PASS', 'EXCEEDED'}
+BDG_MATURITY = {'DUYET', 'TREO', 'TARGET_TBD'}
+BDG_STATUS = {'OPEN', 'TRACKED', 'DIAGNOSTIC', 'PASS', 'EXCEEDED'}
 ASM_STATUS = {'UNVERIFIED', 'VERIFIED', 'INVALIDATED'}
 RSK_KIND = {'hazard', 'risk'}
 RSK_SEV = {'critical', 'high', 'medium', 'low'}
@@ -54,19 +55,36 @@ def _check_requirements(rows: list) -> list:
     return errs
 
 
-def _check_budgets(rows: list) -> list:
+def _check_budgets(rows: list, m15_params: dict) -> list:
     errs = []
     for b in rows:
-        bid, allow, meas, st = b.get('id', '?'), b.get('allowable'), b.get('measured'), b.get('status')
-        if not _is_num(allow) or float(allow) <= 0.0 or st not in BDG_STATUS:
-            errs.append(f'{bid}: invalid allowable budget or status')
+        bid, mat, allow = b.get('id', '?'), b.get('maturity'), b.get('allowable')
+        meas, st, pref = b.get('measured'), b.get('status'), b.get('param_ref')
+        if mat not in BDG_MATURITY or st not in BDG_STATUS:
+            errs.append(f'{bid}: invalid maturity or status')
             continue
+        if pref is not None:
+            p = m15_params.get(pref)
+            if p is None:
+                errs.append(f'{bid}: param_ref {pref!r} not found in docs/icd/params_m15.yaml')
+            elif mat != p['status'] or allow != p['value']:
+                errs.append(f'{bid}: param_ref {pref} mismatch vs params_m15.yaml')
         if meas is not None and not _is_num(meas):
             errs.append(f'{bid}: non-numeric measured value {meas!r}')
-        elif meas is not None and float(meas) > float(allow) and st != 'EXCEEDED':
-            errs.append(f'{bid}: measured {meas} > allowable {allow} requires status EXCEEDED')
-        elif st == 'PASS' and (meas is None or float(meas) > float(allow)):
-            errs.append(f'{bid}: PASS budget requires measured <= allowable')
+            continue
+        if mat == 'TARGET_TBD':
+            if allow is not None or st in ('PASS', 'EXCEEDED'):
+                errs.append(f'{bid}: TARGET_TBD cannot set numeric allowable or PASS/EXCEEDED')
+            continue
+        if not _is_num(allow) or float(allow) <= 0.0:
+            errs.append(f'{bid}: {mat} budget requires positive numeric allowable')
+        elif mat == 'TREO' and st == 'PASS':
+            errs.append(f'{bid}: TREO budget is diagnostic only and cannot be marked PASS')
+        elif mat == 'DUYET':
+            if meas is not None and float(meas) > float(allow) and st != 'EXCEEDED':
+                errs.append(f'{bid}: measured {meas} > allowable {allow} requires status EXCEEDED')
+            elif st == 'PASS' and (meas is None or float(meas) > float(allow)):
+                errs.append(f'{bid}: PASS budget requires measured <= allowable')
     return errs
 
 
@@ -99,8 +117,8 @@ def _check_risks(rows: list) -> list:
 def _check_findings(rows: list) -> list:
     errs = []
     ids = {r.get('id') for r in rows}
-    for i in range(1, 17):
-        fid = f'ESER-001-F{i:02d}'
+    required = [f'ESER-001-F{i:02d}' for i in range(1, 17)] + [f'ESER-002-A{i:02d}' for i in range(1, 8)]
+    for fid in required:
         if fid not in ids:
             errs.append(f'review_findings: missing {fid}')
     for r in rows:
@@ -112,6 +130,14 @@ def _check_findings(rows: list) -> list:
                 _nonempty(r, 'verification_evidence') and _nonempty(r, 'closed_by')):
             errs.append(f'{fid}: {st} requires verification_evidence and closed_by')
     return errs
+
+
+def _load_m15_params(root: pathlib.Path) -> dict:
+    m15_path = root / 'docs/icd/params_m15.yaml'
+    if not m15_path.is_file():
+        return {}
+    doc = yaml.safe_load(m15_path.read_text()) or {}
+    return {p['name']: p for p in doc.get('params', []) if isinstance(p, dict) and 'name' in p}
 
 
 def validate(root: pathlib.Path) -> list:
@@ -128,7 +154,7 @@ def validate(root: pathlib.Path) -> list:
     if errs:
         return errs
     errs.extend(_check_requirements(doc['requirements']))
-    errs.extend(_check_budgets(doc['budgets']))
+    errs.extend(_check_budgets(doc['budgets'], _load_m15_params(root)))
     errs.extend(_check_assumptions(doc['assumptions']))
     errs.extend(_check_risks(doc['risks_and_hazards']))
     errs.extend(_check_findings(doc['review_findings']))

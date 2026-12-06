@@ -25,6 +25,8 @@ class SeRegistersTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = pathlib.Path(self._tmp.name)
         (self.root / 'docs/se').mkdir(parents=True)
+        (self.root / 'docs/icd').mkdir(parents=True)
+        shutil.copyfile(REPO / 'docs/icd/params_m15.yaml', self.root / 'docs/icd/params_m15.yaml')
         self.base = yaml.safe_load(REGISTERS.read_text())
 
     def tearDown(self):
@@ -74,15 +76,38 @@ class SeRegistersTest(unittest.TestCase):
         self.assertEqual(res.returncode, 1)
         self.assertIn('BDG-01', res.stdout + res.stderr)
 
-    def test_must_fail_missing_eser001_finding_or_duplicate_id(self):
+    def test_treo_and_target_tbd_budget_semantics(self):
         doc = copy.deepcopy(self.base)
-        doc['review_findings'] = [
-            f for f in doc['review_findings'] if f['id'] != 'ESER-001-F10'
-        ]
+        doc['budgets'][3]['measured'] = 51.0  # BDG-04 (TREO t_t2_p99=50ms) stays diagnostic
+        doc['budgets'][3]['status'] = 'TRACKED'
         self._write_doc(doc)
-        res = run_check(self.root)
-        self.assertEqual(res.returncode, 1)
-        self.assertIn('ESER-001-F10', res.stdout + res.stderr)
+        res_diag = run_check(self.root)
+        self.assertEqual(res_diag.returncode, 0, res_diag.stdout + res_diag.stderr)
+
+        doc_pass = copy.deepcopy(self.base)
+        doc_pass['budgets'][3]['measured'] = 30.0
+        doc_pass['budgets'][3]['status'] = 'PASS'  # TREO cannot yield PASS!
+        self._write_doc(doc_pass)
+        res_pass = run_check(self.root)
+        self.assertEqual(res_pass.returncode, 1)
+        self.assertIn('BDG-04', res_pass.stdout + res_pass.stderr)
+
+        doc_tbd = copy.deepcopy(self.base)
+        doc_tbd['budgets'][6]['allowable'] = 80.0  # Unapproved invented limit on TARGET_TBD
+        self._write_doc(doc_tbd)
+        res_tbd = run_check(self.root)
+        self.assertEqual(res_tbd.returncode, 1)
+        self.assertIn('BDG-07', res_tbd.stdout + res_tbd.stderr)
+
+    def test_must_fail_missing_finding_or_duplicate_id(self):
+        for fid in ('ESER-001-F10', 'ESER-002-A06'):
+            with self.subTest(missing=fid):
+                doc = copy.deepcopy(self.base)
+                doc['review_findings'] = [f for f in doc['review_findings'] if f['id'] != fid]
+                self._write_doc(doc)
+                res = run_check(self.root)
+                self.assertEqual(res.returncode, 1)
+                self.assertIn(fid, res.stdout + res.stderr)
 
         doc2 = copy.deepcopy(self.base)
         doc2['requirements'].append(copy.deepcopy(doc2['requirements'][0]))
