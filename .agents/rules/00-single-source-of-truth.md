@@ -1,5 +1,9 @@
 # 00 — Single source of truth
 
+- [CRITICAL] System requirements, ODD, budgets, assumptions and hazards live in `docs/se/semp.md`
+  and `docs/se/registers.yaml` (guarded by `ci/scripts/check_se_registers.py`). Architecture M1–M16
+  is the solution, not the origin of requirements; never alter a requirement or acceptance criterion
+  to make an implementation pass.
 - [CRITICAL] Definitions, conditions and thresholds come only from M1–M16 of
   `docs/spec/architecture_rev126.md` and their machine copy in `docs/icd/`. Never restate a number in
   code, comments or docs: reference the parameter name (generated into `params_generated.hpp`).
