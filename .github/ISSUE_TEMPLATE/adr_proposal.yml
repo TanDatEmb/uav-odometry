@@ -1,6 +1,7 @@
 name: ADR proposal
 description: Change a DUYET threshold, an ICD row, a topic or a frame convention
 title: "ADR: "
+labels: ["kind:adr", "scope:icd-adr", "status:needs-adr-approval"]
 body:
   - type: input
     id: item

@@ -9,8 +9,8 @@ topics:
   - {name: /livox/imu, msg_type: sensor_msgs/msg/Imu, rate_hz: 200,
      qos: sensor_data, frame_id: livox_imu, time_domain: ptp, owner_node: livox_driver,
      fields: "angular_velocity rad/s, linear_acceleration m/s^2 (converted once from g)"}
-  - {name: /livox/health, msg_type: TBD, rate_hz: 1, qos: reliable, frame_id: none,
-     time_domain: core, owner_node: livox_driver, todo: WP-M0-04}
+  - {name: /livox/health, msg_type: diagnostic_msgs/msg/DiagnosticArray, rate_hz: 1,
+     qos: reliable, frame_id: none, time_domain: core, owner_node: livox_driver}
   - {name: /odom/lio_quality, msg_type: TBD, rate_hz: 10, qos: reliable, frame_id: F,
      time_domain: core, owner_node: odom_node, todo: WP-M2-03}
   - {name: /odom/map_frame_changed, msg_type: TBD, rate_hz: event, qos: reliable_transient_local,
