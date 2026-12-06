@@ -2,6 +2,7 @@
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -110,6 +111,41 @@ class L0ReportTest(unittest.TestCase):
         steps_text = '\n'.join(str(s) for s in lv.get('steps', []))
         self.assertIn('colcon', steps_text)
         self.assertIn('l0_report.py', steps_text)
+
+    def test_must_fail_run_step_intermediate_error_and_stale_report_finalize(self):
+        # P1 regression: intermediate command failure inside a multi-command step function
+        # (e.g. ASan fails while TSan succeeds) must fail the step, not report PASS.
+        script = (
+            'set -euo pipefail\n'
+            'STEPS_FILE="$(mktemp)"\n'
+            + re.search(r'^run_step\(\)\s*\{.*?^\}', RUN_L0.read_text(), re.M | re.S).group(0)
+            + '\n_pair() { false; true; }\n'
+            'run_step livox_decoder_sanitizers "pair" _pair\n'
+        )
+        res = subprocess.run(['bash', '-c', script], capture_output=True, text=True, check=False)
+        self.assertNotEqual(res.returncode, 0)
+
+        # P2 regression: failed L0 step overwrites stale PASS JSON with FAIL status.
+        fake_repo = self.tmp / 'repo'
+        (fake_repo / 'ci/scripts').mkdir(parents=True)
+        (fake_repo / 'build').mkdir()
+        for rel in ('ci/run_l0.sh', 'ci/scripts/l0_report.py'):
+            dst = fake_repo / rel
+            dst.write_text((REPO / rel).read_text())
+            dst.chmod(0o755)
+        (fake_repo / 'ci/scripts/tests').mkdir()
+        (fake_repo / 'ci/scripts/tests/test_ok.py').write_text(
+            'import unittest\nclass T(unittest.TestCase):\n'
+            '  def test_fail(self): self.fail("injected")\n')
+        stale = fake_repo / 'build/l0_report_unknown.json'
+        stale.write_text('{"status": "PASS"}\n')
+        env = dict(os.environ, ALLOW_NO_ROS2='1')
+        res_fail = subprocess.run(['bash', str(fake_repo / 'ci/run_l0.sh')], cwd=fake_repo,
+                                  env=env, capture_output=True, text=True, check=False)
+        self.assertNotEqual(res_fail.returncode, 0)
+        doc = json.loads(stale.read_text())
+        self.assertEqual(doc['status'], 'FAIL')
+        self.assertEqual(doc['steps']['ci_tests']['status'], 'FAIL')
 
 
 if __name__ == '__main__':

@@ -33,23 +33,50 @@ SHORT_SHA="$(git rev-parse --short HEAD 2>/dev/null || echo unknown)"
 STEPS_FILE="build/l0_steps_${SHORT_SHA}.tsv"
 REPORT_FILE="build/l0_report_${SHORT_SHA}.json"
 : > "${STEPS_FILE}"
+rm -f "${REPORT_FILE}"
+
+ROS_DISTRO_NAME="none"
+REPORT_ALLOW_ARGS=()
+if ((HAS_ROS2)); then
+  ROS_DISTRO_NAME="$(basename "$(dirname "${ROS_SETUP}")")"
+else
+  REPORT_ALLOW_ARGS+=(--allow-no-ros2)
+fi
+
+finalize_report() {
+  local rc=$?
+  trap - EXIT
+  set +e
+  python3 ci/scripts/l0_report.py \
+    --steps "${STEPS_FILE}" --output "${REPORT_FILE}" \
+    --commit "${HEAD_SHA}" --ros-distro "${ROS_DISTRO_NAME}" \
+    ${REPORT_ALLOW_ARGS[@]+"${REPORT_ALLOW_ARGS[@]}"}
+  local rep_rc=$?
+  if ((rc == 0 && rep_rc == 0)); then
+    printf '\nL0 passed\n'
+    exit 0
+  fi
+  exit $((rc != 0 ? rc : rep_rc))
+}
+trap finalize_report EXIT
 
 run_step() {
   local id="$1" label="$2"; shift 2
   printf '\n== %s\n' "${label}"
   local t0 t1 dur rc=0
   t0="$(python3 -c 'import time; print(time.monotonic())')"
-  if "$@"; then
-    t1="$(python3 -c 'import time; print(time.monotonic())')"
-    dur="$(python3 -c "print(f'{${t1}-${t0}:.3f}')")"
+  set +e
+  (set -euo pipefail; "$@")
+  rc=$?
+  set -e
+  t1="$(python3 -c 'import time; print(time.monotonic())')"
+  dur="$(python3 -c "print(f'{${t1}-${t0}:.3f}')")"
+  if ((rc == 0)); then
     printf '%s\tPASS\t%s\n' "${id}" "${dur}" >> "${STEPS_FILE}"
-  else
-    rc=$?
-    t1="$(python3 -c 'import time; print(time.monotonic())')"
-    dur="$(python3 -c "print(f'{${t1}-${t0}:.3f}')")"
-    printf '%s\tFAIL\t%s\n' "${id}" "${dur}" >> "${STEPS_FILE}"
-    return "${rc}"
+    return 0
   fi
+  printf '%s\tFAIL\t%s\n' "${id}" "${dur}" >> "${STEPS_FILE}"
+  return "${rc}"
 }
 
 check_format() {
@@ -116,17 +143,9 @@ run_step odom_core_asan "odom_core build + test: asan-ubsan" run_core_preset asa
 run_step clang_tidy "clang-tidy (odom_core)" check_tidy
 run_step livox_decoder_sanitizers "livox_driver decoder: asan-ubsan + tsan" check_livox_sanitizers
 
-ROS_DISTRO_NAME="none"
-REPORT_ARGS=(--steps "${STEPS_FILE}" --output "${REPORT_FILE}" --commit "${HEAD_SHA}")
 if ((HAS_ROS2)); then
   run_step livox_driver_ros2 "livox_driver ROS 2 + SDK2 (colcon build + test)" check_livox_ros2
-  ROS_DISTRO_NAME="${ROS_DISTRO:-jazzy}"
 else
   printf '\n== livox_driver_ros2: SKIPPED (ALLOW_NO_ROS2=1)\n'
   printf 'livox_driver_ros2\tSKIPPED\t0.000\n' >> "${STEPS_FILE}"
-  REPORT_ARGS+=(--allow-no-ros2)
 fi
-REPORT_ARGS+=(--ros-distro "${ROS_DISTRO_NAME}")
-
-python3 ci/scripts/l0_report.py "${REPORT_ARGS[@]}"
-printf '\nL0 passed\n'
