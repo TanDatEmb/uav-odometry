@@ -17,6 +17,7 @@ jobs:
           fetch-depth: 0
       - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-yaml python3-jsonschema clang-format
       - run: python3 -m unittest discover -s ci/scripts/tests
+      - run: python3 -m unittest discover -s px4_config/1.18/test
       - run: python3 ci/scripts/check_boundaries.py
       - run: python3 ci/scripts/check_rt_hotloop.py
       - run: python3 ci/scripts/check_icd_and_adr.py --base "origin/${{ github.base_ref || 'main' }}"

@@ -1,0 +1,40 @@
+# Extra uXRCE-DDS topics required by uav-odometry that are NOT in PX4 1.18 default
+# src/modules/uxrce_dds_client/dds_topics.yaml (QĐ-2, docs/icd/topics.yaml, ADR-0002).
+# Audited against TanDatEmb/PX4-Autopilot @ uav-odometry/release-1.18 (226db56fe426bedc5f6cb598f00506b1a8c65bb4).
+#
+# Already present in PX4 1.18 default dds_topics.yaml (no patch needed):
+#   publications:
+#     - /fmu/out/timesync_status          (TimesyncStatus, rate_limit: 10., converged ~1 Hz)
+#     - /fmu/out/vehicle_land_detected    (VehicleLandDetected, rate_limit: 5., 1 Hz + on change)
+#     - /fmu/out/vehicle_gps_position     (SensorGps, rate_limit: 50.)
+#     - /fmu/out/vehicle_local_position   (VehicleLocalPosition, rate_limit: 50.; MESSAGE_VERSION=1
+#                                          -> wire topic is /fmu/out/vehicle_local_position_v1)
+#   subscriptions:
+#     - /fmu/in/vehicle_visual_odometry   (VehicleOdometry, MESSAGE_VERSION=0)
+#
+# Append the entries below to `publications:` in src/modules/uxrce_dds_client/dds_topics.yaml:
+publications:
+
+  # Upstream capped by SENS_BARO_RATE (default 20 Hz, src/modules/sensors/vehicle_air_data/params.yaml:20).
+  # Uses timestamp_sample (msg/VehicleAirData.msg:7).
+  - topic: /fmu/out/vehicle_air_data
+    type: px4_msgs::msg::VehicleAirData
+    rate_limit: 20.
+
+  # Upstream capped by SENS_MAG_RATE (default 15 Hz, src/modules/sensors/sensor_params_mag.yaml:62).
+  # Uses timestamp_sample (msg/VehicleMagnetometer.msg:4).
+  - topic: /fmu/out/vehicle_magnetometer
+    type: px4_msgs::msg::VehicleMagnetometer
+    rate_limit: 15.
+
+  # Upstream capped by SENS_FLOW_RATE (default 70 Hz, src/modules/sensors/sensor_params_flow.yaml:73).
+  # Uses timestamp_sample + integration_timespan_us (msg/VehicleOpticalFlow.msg:4,14).
+  - topic: /fmu/out/vehicle_optical_flow
+    type: px4_msgs::msg::VehicleOpticalFlow
+    rate_limit: 50.
+
+  # Driver-dependent rate; capped at 50 Hz over DDS.
+  # No timestamp_sample field; uses timestamp (msg/DistanceSensor.msg:3).
+  - topic: /fmu/out/distance_sensor
+    type: px4_msgs::msg::DistanceSensor
+    rate_limit: 50.
