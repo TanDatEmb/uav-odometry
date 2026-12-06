@@ -9,8 +9,8 @@ namespace livox_driver
 {
 using Vec3d = std::array<double, 3>;
 inline constexpr std::uint8_t kFlagNoReturn = 0x01U, kFlagUdpGap = 0x02U, kFlagInvalidAngle = 0x04U;
-inline constexpr double kStdGravityMps2 = 9.80665, kDefaultAccelBandMps2 = 1.0,
-                        kDefaultStillGyroMax = 0.02;  // M15 accel_unit_band, still_gyro_max
+inline constexpr double kStdGravityMps2 = 9.80665, kDefaultAccelBandMps2 = 1.0;  // M15 DUYET
+inline constexpr std::uint64_t kMaxScanOffsetNs = 0xFFFFFFFFULL;  // UINT32 t_ns max (ADR-0003)
 enum class DecodeStatus : std::uint8_t
 {
   kOk = 0U,
@@ -42,17 +42,19 @@ struct DecodedImuPacket
 };
 [[nodiscard]] DecodedPointPacket decode_point_packet(const std::uint8_t * data, std::size_t size);
 [[nodiscard]] DecodedImuPacket decode_imu_packet(const std::uint8_t * data, std::size_t size);
-[[nodiscard]] Vec3d convert_imu_accel_mps2(const Vec3d & g) noexcept;
+[[nodiscard]] inline Vec3d convert_imu_accel_mps2(const Vec3d & g) noexcept
+{
+  return {g[0] * kStdGravityMps2, g[1] * kStdGravityMps2, g[2] * kStdGravityMps2};
+}
 [[nodiscard]] bool check_stationary_accel_norm(const Vec3d & a, double gamma, double band) noexcept;
-[[nodiscard]] bool is_imu_still(const Vec3d & gyro, double max_radps) noexcept;
 struct UdpContinuityTracker
 {
   bool has_prev{false};
   std::uint16_t prev{0U};
   [[nodiscard]] bool update(std::uint16_t cnt) noexcept
   {
-    const bool brk = has_prev && (cnt != static_cast<std::uint16_t>(prev + 1U));
-    has_prev = true;
+    const bool brk =
+      std::exchange(has_prev, true) && (cnt != static_cast<std::uint16_t>(prev + 1U));
     prev = cnt;
     return brk;
   }
@@ -77,15 +79,20 @@ struct ScanFrameBuilder
     if (!ok || !pkt.ptp_valid) {
       return ok ? pkt.points.size() : 0U;
     }
+    const auto lim = (period_ns && period_ns <= kMaxScanOffsetNs) ? period_ns : kMaxScanOffsetNs;
     for (DecodedPoint pt : pkt.points) {
-      const bool has = !cur.points.empty(), back = has && (pt.timestamp_ns < last_ts_ns);
-      if (has && (back || (pt.timestamp_ns - cur.t_start_ns >= period_ns))) {
-        if (back || pending_break) {
+      if (last_ts_ns != 0U && pt.timestamp_ns < last_ts_ns) {
+        if (!cur.points.empty()) {
           cur.udp_gap = true;
           cur.points.back().flags |= kFlagUdpGap;
         }
-        pending_break = pending_break || back;
-        udp_breaks += back ? 1U : 0U;
+        pending_break = true;
+        ++udp_breaks;
+        continue;
+      }
+      if (!cur.points.empty() && (pt.timestamp_ns - cur.t_start_ns >= lim)) {
+        cur.udp_gap = cur.udp_gap || pending_break;
+        cur.points.back().flags |= static_cast<std::uint8_t>(pending_break ? kFlagUdpGap : 0U);
         out.push_back(std::move(cur));
         cur = {};
       }

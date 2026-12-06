@@ -330,6 +330,43 @@ TEST(UdpContinuity, TracksGapsDuplicatesAndScanFlags)
   EXPECT_NE(out2[0].points.back().flags & kFlagUdpGap, 0);
   EXPECT_TRUE(out2[1].udp_gap);
   EXPECT_NE(out2[1].points.front().flags & kFlagUdpGap, 0);
+
+  // Must-fail: delayed backward PTP packet (1.00, 1.10, 1.05, 1.20, 1.30) is rejected so emitted
+  // scan timestamps remain strictly monotonic (ICD 623) while flagging udp_gap.
+  ScanFrameBuilder b_mono{100'000'000ULL};
+  std::vector<ScanBatch> out_mono;
+  const std::uint64_t ts_seq[] = {
+    kPtpBaseNs + 1'000'000'000ULL, kPtpBaseNs + 1'100'000'000ULL, kPtpBaseNs + 1'050'000'000ULL,
+    kPtpBaseNs + 1'200'000'000ULL, kPtpBaseNs + 1'300'000'000ULL};
+  for (std::uint16_t i = 0U; i < 5U; ++i) {
+    const auto p = make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, i, ts_seq[i]);
+    EXPECT_EQ(b_mono.push(decode_point_packet(p.data(), p.size()), out_mono), 0U);
+  }
+  ASSERT_EQ(out_mono.size(), 3U);
+  EXPECT_EQ(out_mono[0].t_start_ns, ts_seq[0]);
+  EXPECT_EQ(out_mono[1].t_start_ns, ts_seq[1]);
+  EXPECT_EQ(out_mono[2].t_start_ns, ts_seq[3]);
+  EXPECT_TRUE(out_mono[1].udp_gap);
+  EXPECT_NE(out_mono[1].points.back().flags & kFlagUdpGap, 0);
+  EXPECT_TRUE(out_mono[2].udp_gap);
+  EXPECT_NE(out_mono[2].points.front().flags & kFlagUdpGap, 0);
+  EXPECT_GT(b_mono.udp_breaks, 0U);
+
+  // Oversized scan period (> UINT32 max ns) splits batches before t_ns offset can saturate.
+  ScanFrameBuilder b_cap{5'000'000'000ULL};
+  std::vector<ScanBatch> out_cap;
+  const auto o1 = make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, 1U, kPtpBaseNs);
+  const auto o2 =
+    make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, 2U, kPtpBaseNs + 4'300'000'000ULL);
+  const auto o3 =
+    make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, 3U, kPtpBaseNs + 4'900'000'000ULL);
+  (void)b_cap.push(decode_point_packet(o1.data(), o1.size()), out_cap);
+  (void)b_cap.push(decode_point_packet(o2.data(), o2.size()), out_cap);
+  (void)b_cap.push(decode_point_packet(o3.data(), o3.size()), out_cap);
+  ASSERT_EQ(out_cap.size(), 1U);
+  EXPECT_EQ(out_cap[0].t_start_ns, kPtpBaseNs);
+  EXPECT_EQ(b_cap.cur.t_start_ns, kPtpBaseNs + 4'300'000'000ULL);
+  EXPECT_LT(b_cap.cur.points.back().timestamp_ns - b_cap.cur.t_start_ns, kMaxScanOffsetNs);
 }
 
 }  // namespace

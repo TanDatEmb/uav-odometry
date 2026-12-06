@@ -11,8 +11,7 @@
 namespace livox_driver
 {
 std::atomic<bool> g_sdk_active{false};
-static_assert(offsetof(DecodedPoint, elevation_rad) == 20U);
-static_assert(offsetof(DecodedPoint, flags) == offsetof(DecodedPoint, reflectivity) + 2U);
+static_assert(offsetof(DecodedPoint, elevation_rad) == 20U && offsetof(DecodedPoint, flags) == 34U);
 struct SdkBridge
 {
   static void set_sdk(LivoxDriverNode * n)
@@ -23,9 +22,7 @@ struct SdkBridge
     SetLivoxLidarPointCloudCallBack(n ? on_data<false> : nullptr, n);
     SetLivoxLidarImuDataCallback(n ? on_data<true> : nullptr, n);
     SetLivoxLidarInfoChangeCallback(n ? on_info : nullptr, n);
-    if (!n) {
-      g_sdk_active.store(false);
-    }
+    g_sdk_active.store(n != nullptr);
   }
   template <bool IsImu>
   static void on_data(std::uint32_t h, std::uint8_t dev, LivoxLidarEthernetPacket * p, void * ctx)
@@ -108,11 +105,12 @@ DiagArr build_health_msg(const DriverHealth & h, const rclcpp::Time & stamp)
   arr.header.stamp = stamp;
   auto & st = arr.status.emplace_back();
   st.set__name("livox_driver").set__hardware_id(h.serial);
-  const bool err = h.accel_unit_faults || h.sdk_error;
-  st.level = err ? DS::ERROR : ((!h.ptp_locked || h.udp_breaks) ? DS::WARN : DS::OK);
-  st.message = h.accel_unit_faults ? "accel_unit_fault"
-               : h.sdk_error       ? "sdk_error"
-                                   : (!h.ptp_locked ? "no_ptp" : (h.udp_breaks ? "udp_gap" : "ok"));
+  const bool ue = !h.unit_verified && (h.accel_unit_faults > 0U);
+  st.level =
+    (ue || h.sdk_error) ? DS::ERROR : ((!h.ptp_locked || h.udp_breaks) ? DS::WARN : DS::OK);
+  st.message = ue            ? "accel_unit_fault"
+               : h.sdk_error ? "sdk_error"
+                             : (!h.ptp_locked ? "no_ptp" : (h.udp_breaks ? "udp_gap" : "ok"));
   auto add = [&](const char * k, auto v) { st.values.emplace_back().set__key(k).set__value(v); };
   add("ptp_locked", h.ptp_locked ? "true" : "false");
   add("point_packets", std::to_string(h.point_packets));
@@ -129,26 +127,25 @@ LivoxDriverNode::LivoxDriverNode(const rclcpp::NodeOptions & opts)
   const auto cfg = dp("config_path", std::string{});
   primary_serial_ = dp("primary_serial", std::string{});
   const double ms = dp("scan_period_ms", 100.0);
-  builder_.period_ns = (ms > 0.0 && ms < 1e4) ? static_cast<std::uint64_t>(ms * 1e6) : 100'000'000U;
+  builder_.period_ns = (ms > 0 && ms <= 4294) ? static_cast<std::uint64_t>(ms * 1e6) : 100000000ULL;
   gamma_mps2_ = dp("gamma_mps2", kStdGravityMps2);
   accel_band_mps2_ = dp("accel_unit_band_mps2", kDefaultAccelBandMps2);
+  health_.unit_verified = !dp("verify_unit_on_startup", true);
   pub_points_ = create_publisher<Cloud2>("/livox/points", rclcpp::SensorDataQoS());
   pub_imu_ = create_publisher<ImuMsg>("/livox/imu", rclcpp::SensorDataQoS());
   pub_health_ = create_publisher<DiagArr>("/livox/health", rclcpp::QoS(10).reliable());
   auto tick = [this]() { pub_health_->publish(build_health_msg(health_snapshot(), now())); };
   health_timer_ = create_wall_timer(std::chrono::seconds(1), tick);
   DisableLivoxSdkConsoleLogger();
-  if (bool e = false; cfg.empty()) {
-    return;
-  }
-  else if (!g_sdk_active.compare_exchange_strong(e, true)) {
+  if (bool e = false; !cfg.empty() && !g_sdk_active.compare_exchange_strong(e, true)) {
     health_.sdk_error = true;
-    return;
   }
-  SdkBridge::set_sdk(this);
-  if (!(sdk_started_ = LivoxLidarSdkInit(cfg.c_str()) && LivoxLidarSdkStart())) {
-    SdkBridge::set_sdk(nullptr);
-    health_.sdk_error = true;
+  else if (!cfg.empty()) {
+    SdkBridge::set_sdk(this);
+    if (!(sdk_started_ = LivoxLidarSdkInit(cfg.c_str()) && LivoxLidarSdkStart())) {
+      SdkBridge::set_sdk(nullptr);
+      health_.sdk_error = true;
+    }
   }
 }
 LivoxDriverNode::~LivoxDriverNode()
@@ -178,16 +175,18 @@ void LivoxDriverNode::ingest_imu_packet(const std::uint8_t * data, std::size_t s
   if (!pkt.layout_ok) {
     return;
   }
-  const bool pub = pkt.ptp_valid && pkt.values_finite &&
-                   (!is_imu_still(pkt.gyro_flu_radps, kDefaultStillGyroMax) ||
-                    check_stationary_accel_norm(
-                      convert_imu_accel_mps2(pkt.accel_flu_g), gamma_mps2_, accel_band_mps2_));
+  const bool ok = pkt.ptp_valid && pkt.values_finite,
+             in = ok && check_stationary_accel_norm(
+                          convert_imu_accel_mps2(pkt.accel_flu_g), gamma_mps2_, accel_band_mps2_);
+  bool pub = false;
   {
     const Lock lk(mtx_);
     health_.dropped_non_ptp_imu += pkt.ptp_valid ? 0U : 1U;
     health_.imu_packets += pkt.ptp_valid ? 1U : 0U;
     health_.ptp_locked = pkt.ptp_valid;
-    health_.accel_unit_faults += (pkt.ptp_valid && !pub) ? 1U : 0U;
+    health_.accel_unit_faults += (ok && !health_.unit_verified && !in) ? 1U : 0U;
+    health_.unit_verified = health_.unit_verified || in;
+    pub = ok && health_.unit_verified;
   }
   if (pub) {
     pub_imu_->publish(build_imu_msg(pkt, "livox_imu"));

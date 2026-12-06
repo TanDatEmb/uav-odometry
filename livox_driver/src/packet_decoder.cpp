@@ -99,14 +99,9 @@ DecodedImuPacket decode_imu_packet(const std::uint8_t * data, std::size_t size)
   out.values_finite = (norm3(out.gyro_flu_radps) >= 0.0) && (norm3(out.accel_flu_g) >= 0.0);
   return out;
 }
-Vec3d convert_imu_accel_mps2(const Vec3d & g) noexcept
-{
-  return {g[0] * kStdGravityMps2, g[1] * kStdGravityMps2, g[2] * kStdGravityMps2};
-}
 bool check_stationary_accel_norm(const Vec3d & a, double gamma, double band) noexcept
 {
   const double n = norm3(a);
   return n >= 0.0 && std::isfinite(gamma) && band > 0.0 && std::abs(n - gamma) <= band;
 }
-bool is_imu_still(const Vec3d & g, double m) noexcept { return norm3(g) >= 0.0 && norm3(g) <= m; }
 }  // namespace livox_driver

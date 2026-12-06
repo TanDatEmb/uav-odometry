@@ -97,7 +97,7 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
     "/livox/imu", rclcpp::SensorDataQoS(),
     [&](const sensor_msgs::msg::Imu::SharedPtr msg) { rx_imu.push_back(*msg); });
 
-  // Valid stationary PTP IMU (1g -> 9.80665 m/s^2) publishes normally.
+  // Valid stationary PTP IMU (1g -> 9.80665 m/s^2) verifies startup unit scale and publishes.
   std::vector<std::uint8_t> good_imu(60U, 0U);
   good_imu[1U] = 60U;
   good_imu[10U] = 0U;
@@ -109,6 +109,17 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
   rclcpp::spin_some(node);
   ASSERT_EQ(rx_imu.size(), 1U);
   EXPECT_NEAR(rx_imu[0].linear_acceleration.z, kStdGravityMps2, 1e-5);
+  EXPECT_TRUE(node->health_snapshot().unit_verified);
+  EXPECT_EQ(node->health_snapshot().accel_unit_faults, 0U);
+
+  // Level vertical climb (omega = 0, a = 1.25g = 12.26 m/s^2) AFTER startup check MUST publish!
+  auto climb_imu = good_imu;
+  const float climb_g = 1.25F;
+  std::memcpy(climb_imu.data() + 36U + 20U, &climb_g, sizeof(climb_g));
+  node->ingest_imu_packet(climb_imu.data(), climb_imu.size());
+  rclcpp::spin_some(node);
+  ASSERT_EQ(rx_imu.size(), 2U);
+  EXPECT_NEAR(rx_imu[1].linear_acceleration.z, 1.25 * kStdGravityMps2, 1e-4);
   EXPECT_EQ(node->health_snapshot().accel_unit_faults, 0U);
 
   // Must-fail: non-PTP IMU packet is dropped and clears ptp_locked!
@@ -116,22 +127,52 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
   bad_ptp[11U] = 0U;
   node->ingest_imu_packet(bad_ptp.data(), bad_ptp.size());
   rclcpp::spin_some(node);
-  EXPECT_EQ(rx_imu.size(), 1U);
+  EXPECT_EQ(rx_imu.size(), 2U);
   EXPECT_EQ(node->health_snapshot().dropped_non_ptp_imu, 1U);
   EXPECT_FALSE(node->health_snapshot().ptp_locked);
 
-  // Must-fail: raw-g scale fault (0.102g -> 1.0 m/s^2 at rest) trips accel_unit_fault and blocks!
+  // Must-fail: fresh node receiving raw-g scale fault (0.102g -> 1.0 m/s^2) at startup blocks
+  // publication and sets /livox/health to ERROR!
   auto bad_g = good_imu;
   const float unscaled_g = 0.102F;
   std::memcpy(bad_g.data() + 36U + 20U, &unscaled_g, sizeof(unscaled_g));
-  node->ingest_imu_packet(bad_g.data(), bad_g.size());
-  rclcpp::spin_some(node);
-  EXPECT_EQ(rx_imu.size(), 1U);
-  EXPECT_EQ(node->health_snapshot().accel_unit_faults, 1U);
-  EXPECT_EQ(node->health_snapshot().dropped_non_ptp_imu, 1U);
+  rclcpp::NodeOptions bad_opts;
+  bad_opts.parameter_overrides({rclcpp::Parameter("scan_period_ms", 5000.0)});
+  auto bad_node = std::make_shared<LivoxDriverNode>(bad_opts);
+  bad_node->ingest_imu_packet(bad_g.data(), bad_g.size());
+  rclcpp::spin_some(bad_node);
+  EXPECT_EQ(rx_imu.size(), 2U);
+  EXPECT_FALSE(bad_node->health_snapshot().unit_verified);
+  EXPECT_EQ(bad_node->health_snapshot().accel_unit_faults, 1U);
   EXPECT_EQ(
-    build_health_msg(node->health_snapshot(), node->now()).status[0].level,
+    build_health_msg(bad_node->health_snapshot(), bad_node->now()).status[0].level,
     diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+  // Also verify scan_period_ms=5000.0 (> 4294 ms UINT32 cap) fell back to 100 ms (emits at +150ms).
+  std::vector<sensor_msgs::msg::PointCloud2> rx_pts;
+  auto sub_pts = bad_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+    "/livox/points", rclcpp::SensorDataQoS(),
+    [&](const sensor_msgs::msg::PointCloud2::SharedPtr msg) { rx_pts.push_back(*msg); });
+  auto make_pt_pkt = [](std::uint16_t cnt, std::uint64_t ts) {
+    std::vector<std::uint8_t> b(46U, 0U);
+    const std::uint16_t len = 46U, iv = 20U, n = 1U, th = 9000U;
+    const std::uint32_t d = 1000U;
+    std::memcpy(b.data() + 1U, &len, 2U);
+    std::memcpy(b.data() + 3U, &iv, 2U);
+    std::memcpy(b.data() + 5U, &n, 2U);
+    std::memcpy(b.data() + 7U, &cnt, 2U);
+    b[10U] = 3U;
+    b[11U] = 1U;
+    std::memcpy(b.data() + 28U, &ts, 8U);
+    std::memcpy(b.data() + 36U, &d, 4U);
+    std::memcpy(b.data() + 40U, &th, 2U);
+    return b;
+  };
+  const auto p1 = make_pt_pkt(1U, kPtpNs), p2 = make_pt_pkt(2U, kPtpNs + 150'000'000ULL);
+  bad_node->ingest_point_packet(p1.data(), p1.size());
+  bad_node->ingest_point_packet(p2.data(), p2.size());
+  rclcpp::spin_some(bad_node);
+  ASSERT_EQ(rx_pts.size(), 1U);
+  bad_node.reset();
 
   // Must-fail: second SDK2 node in same process fails closed (sdk_error) without killing node 1!
   const std::string tmp_cfg = "/tmp/livox_driver_singleton_test.json";
