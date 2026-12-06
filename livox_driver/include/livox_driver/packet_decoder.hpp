@@ -3,13 +3,22 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <string>
 #include <utility>
 #include <vector>
+
+#include "livox_driver/params_generated.hpp"
 namespace livox_driver
 {
 using Vec3d = std::array<double, 3>;
 inline constexpr std::uint8_t kFlagNoReturn = 0x01U, kFlagUdpGap = 0x02U, kFlagInvalidAngle = 0x04U;
-inline constexpr double kStdGravityMps2 = 9.80665, kDefaultAccelBandMps2 = 1.0;  // M15 DUYET
+inline constexpr double kStdGravityMps2 = 9.80665;
+inline constexpr double kDefaultAccelBandMps2 = params::kAccelUnitBand.value;
+inline constexpr std::size_t kDefaultScanMaxPoints =
+  static_cast<std::size_t>(params::kLivoxScanMaxPoints.value);
+inline constexpr std::uint64_t kDefaultStaleNs =
+  static_cast<std::uint64_t>(params::kLivoxStaleTimeout.value * 1e9);
 inline constexpr std::uint64_t kMaxScanOffsetNs = 0xFFFFFFFFULL;  // UINT32 t_ns max (ADR-0003)
 enum class DecodeStatus : std::uint8_t
 {
@@ -59,6 +68,89 @@ struct UdpContinuityTracker
     return brk;
   }
 };
+// Selects one lidar for the odometry stream; any ambiguity fails closed (no stream accepted).
+struct DeviceRegistry
+{
+  std::string primary_serial;
+  std::map<std::uint32_t, std::string> seen;
+  std::uint32_t primary{0U};
+  bool has_primary{false}, multi_fault{false};
+  bool observe(std::uint32_t h, const std::string & sn)
+  {
+    const auto it = seen.find(h);
+    const bool changed = it != seen.end() && it->second != sn;
+    if (changed && has_primary && primary == h) {
+      has_primary = false;
+    }
+    seen[h] = sn;
+    if (!primary_serial.empty()) {
+      if (sn == primary_serial) {
+        primary = h;
+        has_primary = true;
+      }
+    }
+    else if (changed || (has_primary && primary != h)) {
+      multi_fault = true;
+      has_primary = false;
+    }
+    else if (!multi_fault) {
+      primary = h;
+      has_primary = true;
+    }
+    return accepts(h);
+  }
+  [[nodiscard]] bool accepts(std::uint32_t h) const noexcept
+  {
+    return !multi_fault && has_primary && primary == h;
+  }
+};
+// Bitmask of SDK2 commands (0=spherical, 1=normal, 2=IMU, optional 3=scan_pattern, 4=dual_emit).
+struct ConfigHandshake
+{
+  enum class Ack : std::uint8_t
+  {
+    kIgnored,
+    kDone,
+    kRetry,
+    kFailed
+  };
+  static constexpr std::uint8_t kCoreMask = 0x07U, kMaxTries = 3U;
+  static constexpr std::size_t kMaxCmds = 5U;
+  std::uint8_t pending{0U};
+  std::array<std::uint8_t, kMaxCmds> tries{};
+  bool failed{false};
+  void reset(std::uint8_t mask = kCoreMask)
+  {
+    pending = mask;
+    tries = {};
+    failed = false;
+  }
+  [[nodiscard]] bool begin(std::size_t i)
+  {
+    const bool ok = i < kMaxCmds && ((pending >> i) & 1U) != 0U && tries[i] < kMaxTries;
+    if (ok) {
+      ++tries[i];
+    }
+    return ok;
+  }
+  Ack on_ack(std::size_t i, bool ok, bool timeout)
+  {
+    if (i >= kMaxCmds || ((pending >> i) & 1U) == 0U) {
+      return Ack::kIgnored;
+    }
+    if (ok) {
+      pending = static_cast<std::uint8_t>(pending & ~(1U << i));
+      return Ack::kDone;
+    }
+    if (timeout && tries[i] < kMaxTries) {
+      return Ack::kRetry;
+    }
+    pending = 0U;
+    failed = true;
+    return Ack::kFailed;
+  }
+  [[nodiscard]] bool ready() const noexcept { return !failed && pending == 0U; }
+};
 struct ScanBatch
 {
   std::uint64_t t_start_ns{0U};
@@ -68,11 +160,14 @@ struct ScanBatch
 struct ScanFrameBuilder
 {
   std::uint64_t period_ns{100'000'000ULL}, last_ts_ns{0U}, udp_breaks{0U};
+  std::size_t max_points{kDefaultScanMaxPoints}, last_push_accepted{0U};
+  std::uint64_t scan_overflows{0U}, overflow_drops{0U};
   UdpContinuityTracker tracker{};
-  bool pending_break{false};
+  bool pending_break{false}, cur_overflowed{false};
   ScanBatch cur{};
   std::size_t push(const DecodedPointPacket & pkt, std::vector<ScanBatch> & out)
   {
+    last_push_accepted = 0U;
     const bool ok = (pkt.status == DecodeStatus::kOk), gap = ok && tracker.update(pkt.udp_cnt);
     udp_breaks += gap ? 1U : 0U;
     pending_break = pending_break || !ok || gap || !pkt.ptp_valid;
@@ -80,6 +175,7 @@ struct ScanFrameBuilder
       return ok ? pkt.points.size() : 0U;
     }
     const auto lim = (period_ns && period_ns <= kMaxScanOffsetNs) ? period_ns : kMaxScanOffsetNs;
+    const std::size_t cap = max_points > 0U ? max_points : kDefaultScanMaxPoints;
     for (DecodedPoint pt : pkt.points) {
       if (last_ts_ns != 0U && pt.timestamp_ns < last_ts_ns) {
         if (!cur.points.empty()) {
@@ -95,6 +191,19 @@ struct ScanFrameBuilder
         cur.points.back().flags |= static_cast<std::uint8_t>(pending_break ? kFlagUdpGap : 0U);
         out.push_back(std::move(cur));
         cur = {};
+        cur_overflowed = false;
+      }
+      if (cur.points.size() >= cap) {
+        if (!cur_overflowed) {
+          cur_overflowed = true;
+          ++scan_overflows;
+          ++udp_breaks;
+          cur.udp_gap = true;
+          cur.points.back().flags |= kFlagUdpGap;
+        }
+        pending_break = true;
+        ++overflow_drops;
+        continue;
       }
       cur.t_start_ns = cur.points.empty() ? pt.timestamp_ns : cur.t_start_ns;
       pt.flags = static_cast<std::uint8_t>(pt.flags | (pending_break ? kFlagUdpGap : 0U));
@@ -102,6 +211,7 @@ struct ScanFrameBuilder
       pending_break = false;
       last_ts_ns = pt.timestamp_ns;
       cur.points.push_back(pt);
+      ++last_push_accepted;
     }
     return 0U;
   }
