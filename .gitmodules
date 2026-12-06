@@ -1,0 +1,3 @@
+[submodule "livox_driver/third_party/livox_sdk2"]
+	path = livox_driver/third_party/livox_sdk2
+	url = https://github.com/Livox-SDK/Livox-SDK2.git
