@@ -38,6 +38,13 @@ body:
       description: The deliberately wrong input that the test must report as FAIL.
     validations:
       required: true
+  - type: textarea
+    id: se_impact
+    attributes:
+      label: SE Impact (Requirements, Assumptions, Interfaces, Budgets, Hazards)
+      description: Cite impacted IDs in docs/se/registers.yaml (REQ/ASM/BDG/HAZ) and affected ICD rows; state "N/A (trivial change)" only for minor formatting/doc fixes.
+    validations:
+      required: true
   - type: dropdown
     id: verify
     attributes:
