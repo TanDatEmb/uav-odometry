@@ -10,12 +10,9 @@
 #include <vector>
 
 #include "livox_driver/packet_decoder.hpp"
-
 namespace
 {
-
 using namespace livox_driver;
-
 constexpr float kPiF = 3.14159265358979323846F;
 constexpr std::uint64_t kPtpBaseNs = 1'795'000'000'000'000'000ULL;
 
@@ -317,8 +314,6 @@ TEST(UdpContinuity, TracksGapsDuplicatesAndScanFlags)
   EXPECT_TRUE(out_mono[1].udp_gap && (out_mono[1].points.back().flags & kFlagUdpGap) != 0);
   EXPECT_TRUE(out_mono[2].udp_gap && (out_mono[2].points.front().flags & kFlagUdpGap) != 0);
   EXPECT_GT(b_mono.udp_breaks, 0U);
-
-  // Oversized scan period (> UINT32 max ns) splits batches before t_ns offset can saturate.
   ScanFrameBuilder b_cap{5'000'000'000ULL};
   std::vector<ScanBatch> out_cap;
   (void)push_sph(b_cap, out_cap, 1U, kPtpBaseNs);
@@ -329,30 +324,45 @@ TEST(UdpContinuity, TracksGapsDuplicatesAndScanFlags)
   EXPECT_EQ(b_cap.cur.t_start_ns, kPtpBaseNs + 4'300'000'000ULL);
   EXPECT_LT(b_cap.cur.points.back().timestamp_ns - b_cap.cur.t_start_ns, kMaxScanOffsetNs);
 }
-
+TEST(ScanFrameBuilderTest, CapsPointsOnFrozenTimestamp)
+{
+  EXPECT_EQ(kDefaultStaleNs, 500'000'000ULL);
+  EXPECT_EQ(kDefaultScanMaxPoints, 50000U);
+  EXPECT_DOUBLE_EQ(kDefaultAccelBandMps2, 1.0);
+  ScanFrameBuilder b{100'000'000ULL, 0U, 0U, 4U};
+  std::vector<ScanBatch> out;
+  auto push2 = [&](std::uint16_t cnt, std::uint64_t ts) {
+    const auto pk = make_spherical_pkt({{1000U, 9000U, 0U}, {1200U, 9000U, 100U}}, 1U, 0U, cnt, ts);
+    return b.push(decode_point_packet(pk.data(), pk.size()), out);
+  };
+  for (std::uint16_t c = 0U; c < 3U; ++c) {
+    EXPECT_EQ(push2(c, kPtpBaseNs), 0U);
+  }
+  EXPECT_TRUE(out.empty() && b.cur.points.size() == 4U);
+  EXPECT_EQ(b.scan_overflows, 1U);
+  EXPECT_EQ(b.overflow_drops, 2U);
+  EXPECT_EQ(push2(3U, kPtpBaseNs + 100'000'000ULL), 0U);
+  ASSERT_EQ(out.size(), 1U);
+  EXPECT_EQ(out[0].points.size(), 4U);
+  EXPECT_TRUE(out[0].udp_gap && (out[0].points.back().flags & kFlagUdpGap) != 0);
+  EXPECT_TRUE(b.cur.udp_gap && (b.cur.points.front().flags & kFlagUdpGap) != 0);
+}
 TEST(DeviceRegistryTest, SelectsOneLidarFailClosed)
 {
   DeviceRegistry one, cfg, reuse, autosel, missing;
   EXPECT_FALSE(one.accepts(1U));
-  EXPECT_TRUE(one.observe(1U, "A") && one.accepts(1U));
-  EXPECT_FALSE(one.observe(2U, "B"));
+  EXPECT_TRUE(one.observe(1U, "A") && one.accepts(1U) && !one.observe(2U, "B"));
   EXPECT_TRUE(one.multi_fault && !one.accepts(1U) && !one.accepts(2U));
-
   cfg.primary_serial = "B";
   EXPECT_FALSE(cfg.observe(1U, "A"));
   EXPECT_TRUE(cfg.observe(2U, "B") && !cfg.multi_fault && cfg.accepts(2U) && !cfg.accepts(1U));
-
   reuse.primary_serial = "A";
   EXPECT_TRUE(reuse.observe(1U, "A"));
   EXPECT_FALSE(reuse.observe(1U, "B") || reuse.accepts(1U));
-  EXPECT_TRUE(autosel.observe(1U, "A"));
-  EXPECT_FALSE(autosel.observe(1U, "B"));
-  EXPECT_TRUE(autosel.multi_fault);
-
+  EXPECT_TRUE(autosel.observe(1U, "A") && !autosel.observe(1U, "B") && autosel.multi_fault);
   missing.primary_serial = "X";
   EXPECT_FALSE(missing.observe(1U, "other") || missing.accepts(1U));
 }
-
 TEST(ConfigHandshakeTest, RetriesOnlyOnTimeoutAndFailsClosed)
 {
   using Ack = ConfigHandshake::Ack;
@@ -361,8 +371,7 @@ TEST(ConfigHandshakeTest, RetriesOnlyOnTimeoutAndFailsClosed)
   hs.reset();
   EXPECT_FALSE(hs.ready());
   for (std::size_t i = 0U; i < 3U; ++i) {
-    EXPECT_TRUE(hs.begin(i));
-    EXPECT_EQ(hs.on_ack(i, true, false), Ack::kDone);
+    EXPECT_TRUE(hs.begin(i) && hs.on_ack(i, true, false) == Ack::kDone);
   }
   EXPECT_TRUE(hs.ready() && hs.on_ack(0U, true, false) == Ack::kIgnored);
   hs.reset();
@@ -378,7 +387,7 @@ TEST(ConfigHandshakeTest, RetriesOnlyOnTimeoutAndFailsClosed)
   EXPECT_TRUE(hs.failed && !hs.ready() && !hs.begin(1U));
   hs.reset();
   EXPECT_TRUE(hs.begin(2U) && hs.on_ack(2U, false, false) == Ack::kFailed && !hs.ready());
-  hs.reset(ConfigHandshake::kCoreMask | (1U << 3U) | (1U << 4U));  // optional 5-cmd mask
+  hs.reset(ConfigHandshake::kCoreMask | (1U << 3U) | (1U << 4U));
   for (std::size_t i = 0U; i < 4U; ++i) {
     EXPECT_TRUE(hs.begin(i) && hs.on_ack(i, true, false) == Ack::kDone && !hs.ready());
   }

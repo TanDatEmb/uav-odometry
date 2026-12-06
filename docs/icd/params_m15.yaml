@@ -48,6 +48,8 @@ params:
   - {name: tier2_ram_max, value: 128.0, unit: MB, status: DUYET, section: M16,
      basis: "30 s x 1.6 MB/s = 50 MB"}
   - {name: t_fsync_max, value: 2.0, unit: s, status: DUYET, section: M16, basis: owner}
+  - {name: livox_scan_max_points, value: 50000, unit: points, status: DUYET, section: ADR-0003,
+     basis: "Mid-360S 200k single / 400k dual pts/s x 0.1 s with margin (~1.6 MB/scan); hard OOM bound for ScanFrameBuilder (ESER-001-F10)"}
   # --- placeholders -------------------------------------------------------------------------
   - {name: t20_speed, value: 3.0, unit: m/s, status: TREO, section: M10,
      note: "formula sigma_v/sigma_psi approved; value needs receiver sigma_v"}
@@ -105,3 +107,5 @@ params:
   - {name: eps_replay, value: null, unit: m, status: TREO, section: M16}
   - {name: t_fail_debounce, value: null, unit: s, status: TREO, section: M13,
      note: "only filters a single bad sample before FAIL stops EV (ADR-0001)"}
+  - {name: livox_stale_timeout, value: 0.5, unit: s, status: TREO, section: ADR-0003,
+     note: "Livox /livox/health WARN stale-stream timeout; pending Mid-360S hardware bench"}

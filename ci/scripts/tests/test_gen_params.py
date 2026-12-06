@@ -159,5 +159,21 @@ class GenParamsTest(unittest.TestCase):
                 self.assertNotEqual(bad_res.returncode, 0, f'{name} unexpectedly compiled!')
 
 
+    def test_custom_namespace_and_must_fail_invalid_namespace(self):
+        out = self.tmp / 'livox_driver/params_generated.hpp'
+        res = run_gen(PARAMS_YAML, out, '--namespace', 'livox_driver::params')
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        comp = syntax_check_cpp(
+            '#include "livox_driver/params_generated.hpp"\n'
+            'static_assert(livox_driver::params::kLivoxScanMaxPoints.value == 50000);\n'
+            'static_assert(livox_driver::params::kLivoxStaleTimeout.value > 0.0);\n',
+            [self.tmp],
+        )
+        self.assertEqual(comp.returncode, 0, comp.stderr)
+        bad = run_gen(PARAMS_YAML, self.tmp / 'bad_ns.hpp', '--namespace', 'bad;ns')
+        self.assertNotEqual(bad.returncode, 0)
+        self.assertIn('namespace', bad.stderr)
+
+
 if __name__ == '__main__':
     unittest.main()

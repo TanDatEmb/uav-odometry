@@ -202,6 +202,7 @@ DiagArr build_health_msg(
     {"udp_breaks", h.udp_breaks},
     {"dropped_non_ptp", h.dropped_non_ptp_pts + h.dropped_non_ptp_imu},
     {"wrong_type_pkts", h.wrong_type_pkts},
+    {"scan_overflows", h.scan_overflows},
     {"accel_unit_faults", h.accel_unit_faults}};
   for (const auto & [k, v] : kv) {
     add(k, std::to_string(v));
@@ -226,7 +227,10 @@ LivoxDriverNode::LivoxDriverNode(const rclcpp::NodeOptions & opts)
     (dual_emit_ >= 0 ? (1U << 4U) : 0U));
   const double ms = dp("scan_period_ms", 100.0);
   builder_.period_ns = (ms > 0 && ms <= 4294) ? static_cast<std::uint64_t>(ms * 1e6) : 100000000ULL;
-  const double stale_ms = dp("stale_timeout_ms", 500.0);
+  const auto max_pts = static_cast<std::int64_t>(
+    dp("scan_max_points", static_cast<std::int64_t>(kDefaultScanMaxPoints)));
+  builder_.max_points = max_pts > 0 ? static_cast<std::size_t>(max_pts) : kDefaultScanMaxPoints;
+  const double stale_ms = dp("stale_timeout_ms", params::kLivoxStaleTimeout.value * 1e3);
   stale_ns_ = (stale_ms > 0 && stale_ms <= 6e4) ? static_cast<std::uint64_t>(stale_ms * 1e6)
                                                 : kDefaultStaleNs;
   gamma_mps2_ = dp("gamma_mps2", kStdGravityMps2);
@@ -278,11 +282,13 @@ void LivoxDriverNode::ingest_point_packet(const std::uint8_t * data, std::size_t
       return;
     }
     health_.ptp_locked = (pkt.status == DecodeStatus::kOk) ? pkt.ptp_valid : health_.ptp_locked;
+    const auto prev_ov = builder_.overflow_drops;
     health_.dropped_non_ptp_pts += builder_.push(pkt, batches);
     health_.udp_breaks = builder_.udp_breaks;
-    health_.last_pt_steady_ns = (pkt.status == DecodeStatus::kOk && pkt.ptp_valid)
-                                  ? steady_now_ns()
-                                  : health_.last_pt_steady_ns;
+    health_.scan_overflows = builder_.scan_overflows;
+    const bool accepted =
+      (pkt.status == DecodeStatus::kOk && pkt.ptp_valid && builder_.overflow_drops == prev_ov);
+    health_.last_pt_steady_ns = accepted ? steady_now_ns() : health_.last_pt_steady_ns;
   }
   for (const auto & b : batches) {
     pub_points_->publish(build_pointcloud2_msg(b, lidar_frame_id_));

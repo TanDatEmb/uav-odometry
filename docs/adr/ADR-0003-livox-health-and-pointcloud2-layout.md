@@ -2,7 +2,7 @@
 
 - Status: Accepted (owner approved in chat 2026-12-06)
 - Date: 2026-12-06
-- Items: `docs/icd/topics.yaml` (`/livox/health`, `/livox/points`), L0 (`livox_driver`), ICD §623
+- Items: `docs/icd/topics.yaml` (`/livox/health`, `/livox/points`), `docs/icd/params_m15.yaml` (`livox_stale_timeout`, `livox_scan_max_points`), L0 (`livox_driver`), ICD §623
 
 ## Context
 1. `docs/icd/topics.yaml` left `/livox/health` as `msg_type: TBD` with `todo: WP-M0-04` and
@@ -33,6 +33,17 @@
 3. **Livox-SDK2 pin:** Embed `Livox-SDK2` commit `68ae1e1dc77f61f03c95d7c2809831e198d0aedd` as a
    git submodule at `livox_driver/third_party/livox_sdk2` and hide its bundled `spdlog 1.3.1`
    symbols via `-Wl,--exclude-libs,liblivox_lidar_sdk_static.a`.
+4. **Driver health and scan-buffer thresholds (`docs/icd/params_m15.yaml`):**
+   - `livox_stale_timeout` (`0.5 s`, `TREO`): `/livox/health` transitions to `WARN ("stale")` when
+     `steady_clock` elapsed time since the last accepted PTP point or IMU packet exceeds this value.
+   - `livox_scan_max_points` (`50000` points, `DUYET`): hard per-scan point cap in
+     `ScanFrameBuilder` (`ESER-001-F10`; bounds Mid-360S 200k/400k pts/s × 0.1 s with margin);
+     excess points arriving before timestamps advance are dropped, flagged (`udp_gap`), and counted
+     in `scan_overflows`.
+   - `livox_driver` generates `livox_driver/params_generated.hpp` directly from
+     `docs/icd/params_m15.yaml` via `ci/scripts/gen_params.py --namespace livox_driver::params` (no
+     `odom_core` dependency), and `livox_driver.launch.py` leaves threshold overrides empty by
+     default so node defaults originate solely from `params_generated.hpp`.
 
 ## Consequences
 - `docs/icd/topics.yaml`: `/livox/health` resolved from `TBD` to

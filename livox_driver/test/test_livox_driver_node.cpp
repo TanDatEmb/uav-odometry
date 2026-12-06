@@ -308,6 +308,29 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
     diagnostic_msgs::msg::DiagnosticStatus::ERROR);
   bad_dual.reset();
 
+  // Must-fail (ESER-001-F10): frozen timestamp overflowing scan_max_points caps memory and
+  // reports scan_overflows=1 in /livox/health.
+  {
+    rclcpp::NodeOptions cap_opts;
+    cap_opts.parameter_overrides({rclcpp::Parameter("scan_max_points", 2)});
+    auto cap_node = std::make_shared<LivoxDriverNode>(cap_opts);
+    for (std::uint16_t c = 0U; c < 3U; ++c) {
+      const auto fp = make_pt_pkt(c, kPtpNs);
+      cap_node->ingest_point_packet(fp.data(), fp.size());
+    }
+    const auto cap_h = cap_node->health_snapshot();
+    EXPECT_EQ(cap_h.scan_overflows, 1U);
+    const auto cap_msg = build_health_msg(cap_h, cap_node->now());
+    bool found_ov = false;
+    for (const auto & kv : cap_msg.status[0].values) {
+      if (kv.key == "scan_overflows" && kv.value == "1") {
+        found_ov = true;
+      }
+    }
+    EXPECT_TRUE(found_ov);
+    cap_node.reset();
+  }
+
   node.reset();
   rclcpp::shutdown();
 }

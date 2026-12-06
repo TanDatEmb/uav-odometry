@@ -7,11 +7,18 @@
 #include <string>
 #include <utility>
 #include <vector>
+
+#include "livox_driver/params_generated.hpp"
 namespace livox_driver
 {
 using Vec3d = std::array<double, 3>;
 inline constexpr std::uint8_t kFlagNoReturn = 0x01U, kFlagUdpGap = 0x02U, kFlagInvalidAngle = 0x04U;
-inline constexpr double kStdGravityMps2 = 9.80665, kDefaultAccelBandMps2 = 1.0;  // M15 DUYET
+inline constexpr double kStdGravityMps2 = 9.80665;
+inline constexpr double kDefaultAccelBandMps2 = params::kAccelUnitBand.value;
+inline constexpr std::size_t kDefaultScanMaxPoints =
+  static_cast<std::size_t>(params::kLivoxScanMaxPoints.value);
+inline constexpr std::uint64_t kDefaultStaleNs =
+  static_cast<std::uint64_t>(params::kLivoxStaleTimeout.value * 1e9);
 inline constexpr std::uint64_t kMaxScanOffsetNs = 0xFFFFFFFFULL;  // UINT32 t_ns max (ADR-0003)
 enum class DecodeStatus : std::uint8_t
 {
@@ -153,8 +160,10 @@ struct ScanBatch
 struct ScanFrameBuilder
 {
   std::uint64_t period_ns{100'000'000ULL}, last_ts_ns{0U}, udp_breaks{0U};
+  std::size_t max_points{kDefaultScanMaxPoints};
+  std::uint64_t scan_overflows{0U}, overflow_drops{0U};
   UdpContinuityTracker tracker{};
-  bool pending_break{false};
+  bool pending_break{false}, cur_overflowed{false};
   ScanBatch cur{};
   std::size_t push(const DecodedPointPacket & pkt, std::vector<ScanBatch> & out)
   {
@@ -165,6 +174,7 @@ struct ScanFrameBuilder
       return ok ? pkt.points.size() : 0U;
     }
     const auto lim = (period_ns && period_ns <= kMaxScanOffsetNs) ? period_ns : kMaxScanOffsetNs;
+    const std::size_t cap = max_points > 0U ? max_points : kDefaultScanMaxPoints;
     for (DecodedPoint pt : pkt.points) {
       if (last_ts_ns != 0U && pt.timestamp_ns < last_ts_ns) {
         if (!cur.points.empty()) {
@@ -180,6 +190,19 @@ struct ScanFrameBuilder
         cur.points.back().flags |= static_cast<std::uint8_t>(pending_break ? kFlagUdpGap : 0U);
         out.push_back(std::move(cur));
         cur = {};
+        cur_overflowed = false;
+      }
+      if (cur.points.size() >= cap) {
+        if (!cur_overflowed) {
+          cur_overflowed = true;
+          ++scan_overflows;
+          ++udp_breaks;
+          cur.udp_gap = true;
+          cur.points.back().flags |= kFlagUdpGap;
+        }
+        pending_break = true;
+        ++overflow_drops;
+        continue;
       }
       cur.t_start_ns = cur.points.empty() ? pt.timestamp_ns : cur.t_start_ns;
       pt.flags = static_cast<std::uint8_t>(pt.flags | (pending_break ? kFlagUdpGap : 0U));

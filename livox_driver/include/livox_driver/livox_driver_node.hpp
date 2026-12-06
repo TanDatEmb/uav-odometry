@@ -14,13 +14,12 @@ using Cloud2 = sensor_msgs::msg::PointCloud2;
 using ImuMsg = sensor_msgs::msg::Imu;
 using DiagArr = diagnostic_msgs::msg::DiagnosticArray;
 using Lock = std::lock_guard<std::mutex>;
-inline constexpr std::uint64_t kDefaultStaleNs = 500'000'000ULL;
 struct DriverHealth
 {
   std::string serial;
   std::uint64_t point_packets{0U}, imu_packets{0U}, dropped_non_ptp_pts{0U},
     dropped_non_ptp_imu{0U}, udp_breaks{0U}, accel_unit_faults{0U}, wrong_type_pkts{0U},
-    last_pt_steady_ns{0U}, last_imu_steady_ns{0U};
+    scan_overflows{0U}, last_pt_steady_ns{0U}, last_imu_steady_ns{0U};
   bool ptp_locked{false}, unit_verified{false}, sdk_error{false}, config_ready{true},
     config_failed{false}, multi_device_fault{false};
 };
