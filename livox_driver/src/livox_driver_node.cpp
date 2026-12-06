@@ -282,13 +282,11 @@ void LivoxDriverNode::ingest_point_packet(const std::uint8_t * data, std::size_t
       return;
     }
     health_.ptp_locked = (pkt.status == DecodeStatus::kOk) ? pkt.ptp_valid : health_.ptp_locked;
-    const auto prev_ov = builder_.overflow_drops;
     health_.dropped_non_ptp_pts += builder_.push(pkt, batches);
     health_.udp_breaks = builder_.udp_breaks;
     health_.scan_overflows = builder_.scan_overflows;
-    const bool accepted =
-      (pkt.status == DecodeStatus::kOk && pkt.ptp_valid && builder_.overflow_drops == prev_ov);
-    health_.last_pt_steady_ns = accepted ? steady_now_ns() : health_.last_pt_steady_ns;
+    health_.last_pt_steady_ns =
+      (builder_.last_push_accepted > 0U) ? steady_now_ns() : health_.last_pt_steady_ns;
   }
   for (const auto & b : batches) {
     pub_points_->publish(build_pointcloud2_msg(b, lidar_frame_id_));

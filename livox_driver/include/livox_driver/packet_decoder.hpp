@@ -160,13 +160,14 @@ struct ScanBatch
 struct ScanFrameBuilder
 {
   std::uint64_t period_ns{100'000'000ULL}, last_ts_ns{0U}, udp_breaks{0U};
-  std::size_t max_points{kDefaultScanMaxPoints};
+  std::size_t max_points{kDefaultScanMaxPoints}, last_push_accepted{0U};
   std::uint64_t scan_overflows{0U}, overflow_drops{0U};
   UdpContinuityTracker tracker{};
   bool pending_break{false}, cur_overflowed{false};
   ScanBatch cur{};
   std::size_t push(const DecodedPointPacket & pkt, std::vector<ScanBatch> & out)
   {
+    last_push_accepted = 0U;
     const bool ok = (pkt.status == DecodeStatus::kOk), gap = ok && tracker.update(pkt.udp_cnt);
     udp_breaks += gap ? 1U : 0U;
     pending_break = pending_break || !ok || gap || !pkt.ptp_valid;
@@ -210,6 +211,7 @@ struct ScanFrameBuilder
       pending_break = false;
       last_ts_ns = pt.timestamp_ns;
       cur.points.push_back(pt);
+      ++last_push_accepted;
     }
     return 0U;
   }

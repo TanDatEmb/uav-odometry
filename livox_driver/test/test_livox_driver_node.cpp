@@ -320,6 +320,13 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
     }
     const auto cap_h = cap_node->health_snapshot();
     EXPECT_EQ(cap_h.scan_overflows, 1U);
+    EXPECT_GT(cap_h.last_pt_steady_ns, 0U);
+    const auto ov_pt = make_pt_pkt(3U, kPtpNs);
+    cap_node->ingest_point_packet(ov_pt.data(), ov_pt.size());
+    EXPECT_EQ(cap_node->health_snapshot().last_pt_steady_ns, cap_h.last_pt_steady_ns);
+    const auto back_pt = make_pt_pkt(4U, kPtpNs - 50'000'000ULL);
+    cap_node->ingest_point_packet(back_pt.data(), back_pt.size());
+    EXPECT_EQ(cap_node->health_snapshot().last_pt_steady_ns, cap_h.last_pt_steady_ns);
     const auto cap_msg = build_health_msg(cap_h, cap_node->now());
     bool found_ov = false;
     for (const auto & kv : cap_msg.status[0].values) {

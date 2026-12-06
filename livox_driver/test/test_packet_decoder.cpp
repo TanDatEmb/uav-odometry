@@ -306,6 +306,7 @@ TEST(UdpContinuity, TracksGapsDuplicatesAndScanFlags)
     kPtpBaseNs + 1'200'000'000ULL, kPtpBaseNs + 1'300'000'000ULL};
   for (std::uint16_t i = 0U; i < 5U; ++i) {
     EXPECT_EQ(push_sph(b_mono, out_mono, i, ts_seq[i]), 0U);
+    EXPECT_EQ(b_mono.last_push_accepted, i == 2U ? 0U : 1U);
   }
   ASSERT_EQ(out_mono.size(), 3U);
   EXPECT_EQ(out_mono[0].t_start_ns, ts_seq[0]);
@@ -335,13 +336,15 @@ TEST(ScanFrameBuilderTest, CapsPointsOnFrozenTimestamp)
     const auto pk = make_spherical_pkt({{1000U, 9000U, 0U}, {1200U, 9000U, 100U}}, 1U, 0U, cnt, ts);
     return b.push(decode_point_packet(pk.data(), pk.size()), out);
   };
-  for (std::uint16_t c = 0U; c < 3U; ++c) {
-    EXPECT_EQ(push2(c, kPtpBaseNs), 0U);
-  }
-  EXPECT_TRUE(out.empty() && b.cur.points.size() == 4U);
-  EXPECT_EQ(b.scan_overflows, 1U);
-  EXPECT_EQ(b.overflow_drops, 2U);
+  EXPECT_EQ(push2(0U, kPtpBaseNs), 0U);
+  EXPECT_EQ(b.last_push_accepted, 2U);
+  EXPECT_EQ(push2(1U, kPtpBaseNs), 0U);
+  EXPECT_EQ(b.last_push_accepted, 2U);
+  EXPECT_EQ(push2(2U, kPtpBaseNs), 0U);
+  EXPECT_TRUE(b.last_push_accepted == 0U && out.empty() && b.cur.points.size() == 4U);
+  EXPECT_TRUE(b.scan_overflows == 1U && b.overflow_drops == 2U);
   EXPECT_EQ(push2(3U, kPtpBaseNs + 100'000'000ULL), 0U);
+  ASSERT_EQ(b.last_push_accepted, 2U);
   ASSERT_EQ(out.size(), 1U);
   EXPECT_EQ(out[0].points.size(), 4U);
   EXPECT_TRUE(out[0].udp_gap && (out[0].points.back().flags & kFlagUdpGap) != 0);
@@ -375,16 +378,14 @@ TEST(ConfigHandshakeTest, RetriesOnlyOnTimeoutAndFailsClosed)
   }
   EXPECT_TRUE(hs.ready() && hs.on_ack(0U, true, false) == Ack::kIgnored);
   hs.reset();
-  for (int k = 0; k < 2; ++k) {
-    EXPECT_TRUE(hs.begin(0U) && hs.on_ack(0U, false, true) == Ack::kRetry);
-  }
+  EXPECT_TRUE(hs.begin(0U) && hs.on_ack(0U, false, true) == Ack::kRetry);
+  EXPECT_TRUE(hs.begin(0U) && hs.on_ack(0U, false, true) == Ack::kRetry);
   EXPECT_TRUE(hs.begin(0U) && hs.on_ack(0U, true, false) == Ack::kDone && !hs.ready());
   hs.reset();  // Must-fail: 3rd timeout fails handshake; non-timeout error fails immediately.
-  for (int k = 0; k < 2; ++k) {
-    EXPECT_TRUE(hs.begin(1U) && hs.on_ack(1U, false, true) == Ack::kRetry);
-  }
-  EXPECT_TRUE(hs.begin(1U) && hs.on_ack(1U, false, true) == Ack::kFailed);
-  EXPECT_TRUE(hs.failed && !hs.ready() && !hs.begin(1U));
+  EXPECT_TRUE(hs.begin(1U) && hs.on_ack(1U, false, true) == Ack::kRetry);
+  EXPECT_TRUE(hs.begin(1U) && hs.on_ack(1U, false, true) == Ack::kRetry);
+  EXPECT_TRUE(hs.begin(1U) && hs.on_ack(1U, false, true) == Ack::kFailed && hs.failed);
+  EXPECT_TRUE(!hs.ready() && !hs.begin(1U));
   hs.reset();
   EXPECT_TRUE(hs.begin(2U) && hs.on_ack(2U, false, false) == Ack::kFailed && !hs.ready());
   hs.reset(ConfigHandshake::kCoreMask | (1U << 3U) | (1U << 4U));
