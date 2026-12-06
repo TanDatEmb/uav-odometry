@@ -1,5 +1,6 @@
 #include "livox_driver/livox_driver_node.hpp"
 
+#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstring>
@@ -9,10 +10,23 @@
 #include "livox_lidar_def.h"
 namespace livox_driver
 {
+std::atomic<bool> g_sdk_active{false};
 static_assert(offsetof(DecodedPoint, elevation_rad) == 20U);
 static_assert(offsetof(DecodedPoint, flags) == offsetof(DecodedPoint, reflectivity) + 2U);
 struct SdkBridge
 {
+  static void set_sdk(LivoxDriverNode * n)
+  {
+    if (!n) {
+      LivoxLidarSdkUninit();
+    }
+    SetLivoxLidarPointCloudCallBack(n ? on_data<false> : nullptr, n);
+    SetLivoxLidarImuDataCallback(n ? on_data<true> : nullptr, n);
+    SetLivoxLidarInfoChangeCallback(n ? on_info : nullptr, n);
+    if (!n) {
+      g_sdk_active.store(false);
+    }
+  }
   template <bool IsImu>
   static void on_data(std::uint32_t h, std::uint8_t dev, LivoxLidarEthernetPacket * p, void * ctx)
   {
@@ -41,6 +55,7 @@ struct SdkBridge
       }
       n->primary_handle_ = h;
       n->health_.serial = sn;
+      n->builder_.tracker = {};
       n->builder_.pending_break = true;
     }
     SetLivoxLidarPclDataType(h, kLivoxLidarSphericalCoordinateData, nullptr, nullptr);
@@ -54,14 +69,11 @@ Cloud2 build_pointcloud2_msg(const ScanBatch & batch, const std::string & frame_
     "x", "y", "z", "range", "azimuth", "elevation", "t_ns", "reflectivity", "tag", "flags"};
   static constexpr std::uint32_t kO[10] = {0U, 4U, 8U, 12U, 16U, 20U, 24U, 28U, 29U, 30U};
   static constexpr std::uint8_t kT[10] = {7U, 7U, 7U, 7U, 7U, 7U, 6U, 2U, 2U, 2U};  // F32,U32,U8
+  const auto w = static_cast<std::uint32_t>(batch.points.size());
   Cloud2 m;
-  m.header.frame_id = frame_id;
-  m.header.stamp = rclcpp::Time(static_cast<std::int64_t>(batch.t_start_ns));
-  m.height = 1U;
-  m.width = static_cast<std::uint32_t>(batch.points.size());
-  m.is_dense = true;
-  m.point_step = 32U;
-  m.row_step = m.width * 32U;
+  m.header.set__frame_id(frame_id).set__stamp(
+    rclcpp::Time(static_cast<std::int64_t>(batch.t_start_ns)));
+  m.set__height(1U).set__width(w).set__is_dense(true).set__point_step(32U).set__row_step(w * 32U);
   m.fields.resize(10U);
   for (std::size_t i = 0U; i < 10U; ++i) {
     m.fields[i].set__name(kN[i]).set__offset(kO[i]).set__datatype(kT[i]).set__count(1U);
@@ -80,16 +92,12 @@ Cloud2 build_pointcloud2_msg(const ScanBatch & batch, const std::string & frame_
 }
 ImuMsg build_imu_msg(const DecodedImuPacket & pkt, const std::string & frame_id)
 {
-  auto set3 = [](auto & dst, const Vec3d & v) {
-    dst.x = v[0];
-    dst.y = v[1];
-    dst.z = v[2];
-  };
+  const Vec3d a = convert_imu_accel_mps2(pkt.accel_flu_g), &w = pkt.gyro_flu_radps;
   ImuMsg m;
   m.header.frame_id = frame_id;
   m.header.stamp = rclcpp::Time(static_cast<std::int64_t>(pkt.timestamp_ns));
-  set3(m.angular_velocity, pkt.gyro_flu_radps);
-  set3(m.linear_acceleration, convert_imu_accel_mps2(pkt.accel_flu_g));
+  m.angular_velocity.set__x(w[0]).set__y(w[1]).set__z(w[2]);
+  m.linear_acceleration.set__x(a[0]).set__y(a[1]).set__z(a[2]);
   m.orientation_covariance[0] = -1.0;
   return m;
 }
@@ -99,11 +107,11 @@ DiagArr build_health_msg(const DriverHealth & h, const rclcpp::Time & stamp)
   DiagArr arr;
   arr.header.stamp = stamp;
   auto & st = arr.status.emplace_back();
-  st.name = "livox_driver";
-  st.hardware_id = h.serial;
-  st.level =
-    h.accel_unit_faults ? DS::ERROR : ((!h.ptp_locked || h.udp_breaks) ? DS::WARN : DS::OK);
+  st.set__name("livox_driver").set__hardware_id(h.serial);
+  const bool err = h.accel_unit_faults || h.sdk_error;
+  st.level = err ? DS::ERROR : ((!h.ptp_locked || h.udp_breaks) ? DS::WARN : DS::OK);
   st.message = h.accel_unit_faults ? "accel_unit_fault"
+               : h.sdk_error       ? "sdk_error"
                                    : (!h.ptp_locked ? "no_ptp" : (h.udp_breaks ? "udp_gap" : "ok"));
   auto add = [&](const char * k, auto v) { st.values.emplace_back().set__key(k).set__value(v); };
   add("ptp_locked", h.ptp_locked ? "true" : "false");
@@ -130,23 +138,23 @@ LivoxDriverNode::LivoxDriverNode(const rclcpp::NodeOptions & opts)
   auto tick = [this]() { pub_health_->publish(build_health_msg(health_snapshot(), now())); };
   health_timer_ = create_wall_timer(std::chrono::seconds(1), tick);
   DisableLivoxSdkConsoleLogger();
-  if (!cfg.empty()) {
-    SetLivoxLidarPointCloudCallBack(SdkBridge::on_data<false>, this);
-    SetLivoxLidarImuDataCallback(SdkBridge::on_data<true>, this);
-    SetLivoxLidarInfoChangeCallback(SdkBridge::on_info, this);
-    if (!(sdk_started_ = LivoxLidarSdkInit(cfg.c_str()) && LivoxLidarSdkStart())) {
-      LivoxLidarSdkUninit();
-      SetLivoxLidarPointCloudCallBack(nullptr, nullptr);
-      SetLivoxLidarImuDataCallback(nullptr, nullptr);
-      SetLivoxLidarInfoChangeCallback(nullptr, nullptr);
-    }
+  if (bool e = false; cfg.empty()) {
+    return;
+  }
+  else if (!g_sdk_active.compare_exchange_strong(e, true)) {
+    health_.sdk_error = true;
+    return;
+  }
+  SdkBridge::set_sdk(this);
+  if (!(sdk_started_ = LivoxLidarSdkInit(cfg.c_str()) && LivoxLidarSdkStart())) {
+    SdkBridge::set_sdk(nullptr);
+    health_.sdk_error = true;
   }
 }
 LivoxDriverNode::~LivoxDriverNode()
 {
   if (sdk_started_) {
-    LivoxLidarSdkUninit();
-    SetLivoxLidarInfoChangeCallback(nullptr, nullptr);
+    SdkBridge::set_sdk(nullptr);
   }
 }
 void LivoxDriverNode::ingest_point_packet(const std::uint8_t * data, std::size_t size)
@@ -170,10 +178,10 @@ void LivoxDriverNode::ingest_imu_packet(const std::uint8_t * data, std::size_t s
   if (!pkt.layout_ok) {
     return;
   }
-  const bool valid = pkt.ptp_valid && pkt.values_finite;
-  const Vec3d a = convert_imu_accel_mps2(pkt.accel_flu_g);
-  const bool pub = valid && (!is_imu_still(pkt.gyro_flu_radps, kDefaultStillGyroMax) ||
-                             check_stationary_accel_norm(a, gamma_mps2_, accel_band_mps2_));
+  const bool pub = pkt.ptp_valid && pkt.values_finite &&
+                   (!is_imu_still(pkt.gyro_flu_radps, kDefaultStillGyroMax) ||
+                    check_stationary_accel_norm(
+                      convert_imu_accel_mps2(pkt.accel_flu_g), gamma_mps2_, accel_band_mps2_));
   {
     const Lock lk(mtx_);
     health_.dropped_non_ptp_imu += pkt.ptp_valid ? 0U : 1U;

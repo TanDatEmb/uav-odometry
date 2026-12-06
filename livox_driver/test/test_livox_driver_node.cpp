@@ -3,7 +3,9 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <rclcpp/rclcpp.hpp>
 #include <string>
@@ -130,6 +132,33 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
   EXPECT_EQ(
     build_health_msg(node->health_snapshot(), node->now()).status[0].level,
     diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+
+  // Must-fail: second SDK2 node in same process fails closed (sdk_error) without killing node 1!
+  const std::string tmp_cfg = "/tmp/livox_driver_singleton_test.json";
+  {
+    std::ofstream ofs(tmp_cfg);
+    ofs << R"({"Mid360s":{"lidar_net_info":{"cmd_data_port":56100,"push_msg_port":56200,)"
+        << R"("point_data_port":56300,"imu_data_port":56400,"log_data_port":56500},)"
+        << R"("host_net_info":[{"host_ip":"127.0.0.1","multicast_ip":"224.1.1.5",)"
+        << R"("cmd_data_port":57101,"push_msg_port":57201,"point_data_port":57301,)"
+        << R"("imu_data_port":57401,"log_data_port":57501}]}})";
+  }
+  rclcpp::NodeOptions sdk_opts;
+  sdk_opts.parameter_overrides({rclcpp::Parameter("config_path", tmp_cfg)});
+  auto n1 = std::make_shared<LivoxDriverNode>(sdk_opts);
+  EXPECT_FALSE(n1->health_snapshot().sdk_error);
+  auto n2 = std::make_shared<LivoxDriverNode>(sdk_opts);
+  EXPECT_TRUE(n2->health_snapshot().sdk_error);
+  EXPECT_EQ(
+    build_health_msg(n2->health_snapshot(), n2->now()).status[0].level,
+    diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+  n2.reset();
+  n1.reset();
+  // After n1 shuts down cleanly, SDK2 singleton slot is released for a fresh node.
+  auto n3 = std::make_shared<LivoxDriverNode>(sdk_opts);
+  EXPECT_FALSE(n3->health_snapshot().sdk_error);
+  n3.reset();
+  std::remove(tmp_cfg.c_str());
 
   node.reset();
   rclcpp::shutdown();

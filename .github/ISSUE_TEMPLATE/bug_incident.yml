@@ -1,6 +1,7 @@
 name: Incident
 description: A defect seen in a log, replay, SITL, HIL or flight
 title: "Incident: "
+labels: ["kind:bug", "risk:safety-critical"]
 body:
   - type: input
     id: log

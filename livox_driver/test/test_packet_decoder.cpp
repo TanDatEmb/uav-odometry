@@ -10,7 +10,6 @@
 #include <vector>
 
 #include "livox_driver/packet_decoder.hpp"
-#include "livox_driver/udp_continuity.hpp"
 
 namespace
 {
@@ -314,6 +313,23 @@ TEST(UdpContinuity, TracksGapsDuplicatesAndScanFlags)
   ASSERT_EQ(emitted.size(), 1U);
   EXPECT_TRUE(emitted[0].udp_gap);
   EXPECT_NE(emitted[0].points.front().flags & kFlagUdpGap, 0);
+
+  // Clean Frame 0 followed by UDP gap across 100 ms boundary flags BOTH closing and opening scan.
+  ScanFrameBuilder b2{100'000'000ULL};
+  std::vector<ScanBatch> out2;
+  const auto c1 = make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, 10U, kPtpBaseNs);
+  const auto c2 =
+    make_spherical_pkt({{2000U, 9000U, 0U}}, 1U, 20U, 13U, kPtpBaseNs + 110'000'000ULL);
+  const auto c3 =
+    make_spherical_pkt({{3000U, 9000U, 0U}}, 1U, 20U, 14U, kPtpBaseNs + 220'000'000ULL);
+  EXPECT_EQ(b2.push(decode_point_packet(c1.data(), c1.size()), out2), 0U);
+  EXPECT_EQ(b2.push(decode_point_packet(c2.data(), c2.size()), out2), 0U);
+  EXPECT_EQ(b2.push(decode_point_packet(c3.data(), c3.size()), out2), 0U);
+  ASSERT_EQ(out2.size(), 2U);
+  EXPECT_TRUE(out2[0].udp_gap);
+  EXPECT_NE(out2[0].points.back().flags & kFlagUdpGap, 0);
+  EXPECT_TRUE(out2[1].udp_gap);
+  EXPECT_NE(out2[1].points.front().flags & kFlagUdpGap, 0);
 }
 
 }  // namespace

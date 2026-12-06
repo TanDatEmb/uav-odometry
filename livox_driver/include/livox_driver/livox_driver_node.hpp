@@ -8,7 +8,7 @@
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <string>
 
-#include "livox_driver/udp_continuity.hpp"
+#include "livox_driver/packet_decoder.hpp"
 namespace livox_driver
 {
 using Cloud2 = sensor_msgs::msg::PointCloud2;
@@ -20,7 +20,7 @@ struct DriverHealth
   std::string serial;
   std::uint64_t point_packets{0U}, imu_packets{0U}, dropped_non_ptp_pts{0U},
     dropped_non_ptp_imu{0U}, udp_breaks{0U}, accel_unit_faults{0U};
-  bool ptp_locked{false};
+  bool ptp_locked{false}, sdk_error{false};
 };
 [[nodiscard]] Cloud2 build_pointcloud2_msg(const ScanBatch & batch, const std::string & frame_id);
 [[nodiscard]] ImuMsg build_imu_msg(const DecodedImuPacket & pkt, const std::string & frame_id);

@@ -1,6 +1,6 @@
 # ADR-0003: `/livox/health` message type and `/livox/points` `PointCloud2` binary layout
 
-- Status: Proposed
+- Status: Accepted (owner approved in chat 2026-12-06)
 - Date: 2026-12-06
 - Items: `docs/icd/topics.yaml` (`/livox/health`, `/livox/points`), L0 (`livox_driver`), ICD §623
 

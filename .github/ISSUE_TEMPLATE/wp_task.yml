@@ -1,6 +1,7 @@
 name: Work package
 description: One work package (WP-Mx-yy) that fits in one pull request
 title: "WP-Mx-yy: "
+labels: ["kind:feature"]
 body:
   - type: input
     id: spec

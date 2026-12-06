@@ -30,7 +30,9 @@ Other sections of the spec only point to M1–M16; when they disagree, M1–M16 
    `TanDatEmb/PX4-Autopilot` (fork base branch `uav-odometry/release-1.18`). All sessions share
    one account, so do not filter by author. If a PR is open and this task is not that PR, stop and
    ask the owner.
-3. Push the first commit and open the PR (draft is fine) immediately.
+3. Push the first commit and open the PR (draft is fine) immediately. Label every issue and PR with
+   PX4-style `kind:*`, `scope:*`, `milestone:*`, plus `risk:*` / `status:*` / `ci:*` as applicable
+   (taxonomy in `.agents/skills/pr/SKILL.md`).
 4. Review feedback or CI failure: add commits to the same branch. Never open a replacement PR.
 5. [CRITICAL] Never push to `main`, never force-push after review started, never approve a PR.
    Merge only when the owner has said so in chat and the Codex review of the head commit has no
