@@ -1,6 +1,6 @@
 # ADR-0002: PX4 1.18 DDS topic names/rates, SensorGps sample time and DDS timesync modes
 
-- Status: Proposed
+- Status: Accepted (owner, 2026-12-06, in chat)
 - Date: 2026-12-06
 - Items: `docs/icd/topics.yaml` (`/fmu/*`), M13 (FC time domain, `sensor_gps`, `UXRCE_DDS_SYNCT`),
   M14 (`EKF2_GPS_CTRL = 2` global-origin prerequisite), ICD appendix (`VehicleOpticalFlow`,
