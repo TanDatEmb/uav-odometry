@@ -58,39 +58,45 @@ void put_le(std::vector<std::uint8_t> & buf, std::size_t off, T val)
 std::vector<std::uint8_t> from_hex(const std::string & hex)
 {
   std::vector<std::uint8_t> out;
-  std::string clean;
-  for (char ch : hex) {
-    if (ch != ' ') {
-      clean.push_back(ch);
+  for (std::size_t i = 0U; i < hex.size();) {
+    if (hex[i] == ' ') {
+      ++i;
+      continue;
     }
-  }
-  for (std::size_t idx = 0U; idx + 1U < clean.size(); idx += 2U) {
-    out.push_back(static_cast<std::uint8_t>(std::stoul(clean.substr(idx, 2U), nullptr, 16)));
+    out.push_back(static_cast<std::uint8_t>(std::stoul(hex.substr(i, 2U), nullptr, 16)));
+    i += 2U;
   }
   return out;
 }
-
 struct SphPt
 {
   std::uint32_t depth_mm;
-  std::uint16_t theta;
-  std::uint16_t phi;
-  std::uint8_t refl{0U};
-  std::uint8_t tag{0U};
+  std::uint16_t theta, phi;
+  std::uint8_t refl{0U}, tag{0U};
 };
+
+std::vector<std::uint8_t> make_pkt_buf(
+  std::size_t payload_bytes, std::uint8_t data_type, std::uint8_t time_type, std::uint16_t n_pts,
+  std::uint16_t interval, std::uint16_t udp_cnt, std::uint64_t ts_ns)
+{
+  std::vector<std::uint8_t> b(36U + payload_bytes, 0U);
+  put_le<std::uint16_t>(b, 1U, static_cast<std::uint16_t>(b.size()));
+  put_le<std::uint16_t>(b, 3U, interval);
+  put_le<std::uint16_t>(b, 5U, n_pts);
+  put_le<std::uint16_t>(b, 7U, udp_cnt);
+  b[10U] = data_type;
+  b[11U] = time_type;
+  put_le<std::uint64_t>(b, 28U, ts_ns);
+  return b;
+}
 
 std::vector<std::uint8_t> make_spherical_pkt(
   const std::vector<SphPt> & pts, std::uint8_t time_type = 1U, std::uint16_t interval = 20U,
   std::uint16_t udp_cnt = 1U, std::uint64_t ts_ns = kPtpBaseNs)
 {
-  std::vector<std::uint8_t> b(36U + pts.size() * 10U, 0U);
-  put_le<std::uint16_t>(b, 1U, static_cast<std::uint16_t>(b.size()));
-  put_le<std::uint16_t>(b, 3U, interval);
-  put_le<std::uint16_t>(b, 5U, static_cast<std::uint16_t>(pts.size()));
-  put_le<std::uint16_t>(b, 7U, udp_cnt);
-  b[10U] = 3U;
-  b[11U] = time_type;
-  put_le<std::uint64_t>(b, 28U, ts_ns);
+  auto b = make_pkt_buf(
+    pts.size() * 10U, 3U, time_type, static_cast<std::uint16_t>(pts.size()), interval, udp_cnt,
+    ts_ns);
   for (std::size_t i = 0U; i < pts.size(); ++i) {
     const std::size_t off = 36U + i * 10U;
     put_le<std::uint32_t>(b, off, pts[i].depth_mm);
@@ -102,48 +108,22 @@ std::vector<std::uint8_t> make_spherical_pkt(
   return b;
 }
 
-std::vector<std::uint8_t> make_cart_high_pkt(
-  const std::vector<std::array<std::int32_t, 3>> & pts, std::uint8_t time_type = 1U,
-  std::uint64_t ts_ns = kPtpBaseNs)
+template <typename Coord>
+std::vector<std::uint8_t> make_cart_pkt(
+  const std::vector<std::array<Coord, 3>> & pts, std::uint8_t data_type, std::uint8_t refl,
+  std::uint8_t tag)
 {
-  std::vector<std::uint8_t> b(36U + pts.size() * 14U, 0U);
-  put_le<std::uint16_t>(b, 1U, static_cast<std::uint16_t>(b.size()));
-  put_le<std::uint16_t>(b, 3U, 20U);
-  put_le<std::uint16_t>(b, 5U, static_cast<std::uint16_t>(pts.size()));
-  put_le<std::uint16_t>(b, 7U, 1U);
-  b[10U] = 1U;
-  b[11U] = time_type;
-  put_le<std::uint64_t>(b, 28U, ts_ns);
+  const std::size_t stride = sizeof(Coord) * 3U + 2U;
+  auto b = make_pkt_buf(
+    pts.size() * stride, data_type, 1U, static_cast<std::uint16_t>(pts.size()), 20U, 1U,
+    kPtpBaseNs);
   for (std::size_t i = 0U; i < pts.size(); ++i) {
-    const std::size_t off = 36U + i * 14U;
-    put_le<std::int32_t>(b, off, pts[i][0]);
-    put_le<std::int32_t>(b, off + 4U, pts[i][1]);
-    put_le<std::int32_t>(b, off + 8U, pts[i][2]);
-    b[off + 12U] = 42U;
-    b[off + 13U] = 3U;
-  }
-  return b;
-}
-
-std::vector<std::uint8_t> make_cart_low_pkt(
-  const std::vector<std::array<std::int16_t, 3>> & pts, std::uint8_t time_type = 1U,
-  std::uint64_t ts_ns = kPtpBaseNs)
-{
-  std::vector<std::uint8_t> b(36U + pts.size() * 8U, 0U);
-  put_le<std::uint16_t>(b, 1U, static_cast<std::uint16_t>(b.size()));
-  put_le<std::uint16_t>(b, 3U, 20U);
-  put_le<std::uint16_t>(b, 5U, static_cast<std::uint16_t>(pts.size()));
-  put_le<std::uint16_t>(b, 7U, 1U);
-  b[10U] = 2U;
-  b[11U] = time_type;
-  put_le<std::uint64_t>(b, 28U, ts_ns);
-  for (std::size_t i = 0U; i < pts.size(); ++i) {
-    const std::size_t off = 36U + i * 8U;
-    put_le<std::int16_t>(b, off, pts[i][0]);
-    put_le<std::int16_t>(b, off + 2U, pts[i][1]);
-    put_le<std::int16_t>(b, off + 4U, pts[i][2]);
-    b[off + 6U] = 55U;
-    b[off + 7U] = 2U;
+    const std::size_t off = 36U + i * stride;
+    for (std::size_t k = 0U; k < 3U; ++k) {
+      put_le<Coord>(b, off + k * sizeof(Coord), pts[i][k]);
+    }
+    b[off + stride - 2U] = refl;
+    b[off + stride - 1U] = tag;
   }
   return b;
 }
@@ -151,11 +131,7 @@ std::vector<std::uint8_t> make_cart_low_pkt(
 std::vector<std::uint8_t> make_imu_pkt(
   const std::array<float, 6> & vals, std::uint8_t time_type = 1U, std::uint64_t ts_ns = kPtpBaseNs)
 {
-  std::vector<std::uint8_t> b(60U, 0U);
-  put_le<std::uint16_t>(b, 1U, 60U);
-  b[10U] = 0U;
-  b[11U] = time_type;
-  put_le<std::uint64_t>(b, 28U, ts_ns);
+  auto b = make_pkt_buf(24U, 0U, time_type, 0U, 0U, 0U, ts_ns);
   for (std::size_t i = 0U; i < 6U; ++i) {
     put_le<float>(b, 36U + i * 4U, vals[i]);
   }
@@ -191,7 +167,7 @@ TEST(LivoxDecoder, SphericalXyzAndNoReturn)
 
 TEST(LivoxDecoder, CartesianHighAndLowDecode)
 {
-  const auto hi = make_cart_high_pkt({{0, 2000, 0}, {0, 0, 0}});
+  const auto hi = make_cart_pkt<std::int32_t>({{0, 2000, 0}, {0, 0, 0}}, 1U, 42U, 3U);
   const auto p_hi = decode_point_packet(hi.data(), hi.size());
   ASSERT_EQ(p_hi.status, DecodeStatus::kOk);
   ASSERT_EQ(p_hi.points.size(), 2U);
@@ -204,7 +180,7 @@ TEST(LivoxDecoder, CartesianHighAndLowDecode)
   EXPECT_NE(p_hi.points[1].flags & kFlagInvalidAngle, 0);
   EXPECT_EQ(p_hi.points[1].flags & kFlagNoReturn, 0);
 
-  const auto lo = make_cart_low_pkt({{150, 0, 0}});  // 150 cm = 1.5 m
+  const auto lo = make_cart_pkt<std::int16_t>({{150, 0, 0}}, 2U, 55U, 2U);  // 150 cm = 1.5 m
   const auto p_lo = decode_point_packet(lo.data(), lo.size());
   ASSERT_EQ(p_lo.status, DecodeStatus::kOk);
   EXPECT_FLOAT_EQ(p_lo.points[0].x_m, 1.5F);
@@ -286,87 +262,129 @@ TEST(LivoxDecoder, ImuUnitGuardBlocksRawG)
 
 TEST(UdpContinuity, TracksGapsDuplicatesAndScanFlags)
 {
-  UdpContinuityTracker tracker;
+  UdpContinuityTracker tracker, wrap;
   EXPECT_FALSE(tracker.update(10U));
   EXPECT_FALSE(tracker.update(11U));
   EXPECT_TRUE(tracker.update(13U));  // gap (12 missing)
   EXPECT_TRUE(tracker.update(13U));  // duplicate
   EXPECT_TRUE(tracker.update(9U));   // backwards
   EXPECT_FALSE(tracker.update(10U));
-  UdpContinuityTracker wrap;
   EXPECT_FALSE(wrap.update(65535U));
   EXPECT_FALSE(wrap.update(0U));  // wraparound OK
   EXPECT_FALSE(wrap.update(1U));
 
-  // ScanFrameBuilder drops non-PTP packets and flags UDP gap on next valid scan (S22).
+  auto push_sph = [](
+                    ScanFrameBuilder & b, std::vector<ScanBatch> & out, std::uint16_t cnt,
+                    std::uint64_t ts, std::uint8_t tt = 1U) {
+    const auto bytes = make_spherical_pkt({{1000U, 9000U, 0U}}, tt, 20U, cnt, ts);
+    return b.push(decode_point_packet(bytes.data(), bytes.size()), out);
+  };
+
+  // Drop non-PTP packet and flag UDP gap on next valid scan (S22).
   ScanFrameBuilder builder{100'000'000ULL};
   std::vector<ScanBatch> emitted;
-  const auto unsync = make_spherical_pkt({{1000U, 9000U, 0U}}, 0U, 20U, 1U, kPtpBaseNs);
-  EXPECT_EQ(builder.push(decode_point_packet(unsync.data(), unsync.size()), emitted), 1U);
+  EXPECT_EQ(push_sph(builder, emitted, 1U, kPtpBaseNs, 0U), 1U);
   EXPECT_TRUE(emitted.empty());
-
-  const auto p1 = make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, 2U, kPtpBaseNs);
-  const auto p2 =
-    make_spherical_pkt({{2000U, 9000U, 0U}}, 1U, 20U, 5U, kPtpBaseNs + 110'000'000ULL);
-  EXPECT_EQ(builder.push(decode_point_packet(p1.data(), p1.size()), emitted), 0U);
-  EXPECT_EQ(builder.push(decode_point_packet(p2.data(), p2.size()), emitted), 0U);
+  EXPECT_EQ(push_sph(builder, emitted, 2U, kPtpBaseNs), 0U);
+  EXPECT_EQ(push_sph(builder, emitted, 5U, kPtpBaseNs + 110'000'000ULL), 0U);
   ASSERT_EQ(emitted.size(), 1U);
   EXPECT_TRUE(emitted[0].udp_gap);
   EXPECT_NE(emitted[0].points.front().flags & kFlagUdpGap, 0);
 
-  // Clean Frame 0 followed by UDP gap across 100 ms boundary flags BOTH closing and opening scan.
+  // Gap across 100 ms boundary flags BOTH closing scan tail and opening scan head.
   ScanFrameBuilder b2{100'000'000ULL};
   std::vector<ScanBatch> out2;
-  const auto c1 = make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, 10U, kPtpBaseNs);
-  const auto c2 =
-    make_spherical_pkt({{2000U, 9000U, 0U}}, 1U, 20U, 13U, kPtpBaseNs + 110'000'000ULL);
-  const auto c3 =
-    make_spherical_pkt({{3000U, 9000U, 0U}}, 1U, 20U, 14U, kPtpBaseNs + 220'000'000ULL);
-  EXPECT_EQ(b2.push(decode_point_packet(c1.data(), c1.size()), out2), 0U);
-  EXPECT_EQ(b2.push(decode_point_packet(c2.data(), c2.size()), out2), 0U);
-  EXPECT_EQ(b2.push(decode_point_packet(c3.data(), c3.size()), out2), 0U);
+  EXPECT_EQ(push_sph(b2, out2, 10U, kPtpBaseNs), 0U);
+  EXPECT_EQ(push_sph(b2, out2, 13U, kPtpBaseNs + 110'000'000ULL), 0U);
+  EXPECT_EQ(push_sph(b2, out2, 14U, kPtpBaseNs + 220'000'000ULL), 0U);
   ASSERT_EQ(out2.size(), 2U);
-  EXPECT_TRUE(out2[0].udp_gap);
-  EXPECT_NE(out2[0].points.back().flags & kFlagUdpGap, 0);
-  EXPECT_TRUE(out2[1].udp_gap);
-  EXPECT_NE(out2[1].points.front().flags & kFlagUdpGap, 0);
+  EXPECT_TRUE(out2[0].udp_gap && (out2[0].points.back().flags & kFlagUdpGap) != 0);
+  EXPECT_TRUE(out2[1].udp_gap && (out2[1].points.front().flags & kFlagUdpGap) != 0);
 
-  // Must-fail: delayed backward PTP packet (1.00, 1.10, 1.05, 1.20, 1.30) is rejected so emitted
-  // scan timestamps remain strictly monotonic (ICD 623) while flagging udp_gap.
+  // Must-fail: delayed backward PTP packet (1.00, 1.10, 1.05, 1.20, 1.30) is rejected (ICD 623).
   ScanFrameBuilder b_mono{100'000'000ULL};
   std::vector<ScanBatch> out_mono;
   const std::uint64_t ts_seq[] = {
     kPtpBaseNs + 1'000'000'000ULL, kPtpBaseNs + 1'100'000'000ULL, kPtpBaseNs + 1'050'000'000ULL,
     kPtpBaseNs + 1'200'000'000ULL, kPtpBaseNs + 1'300'000'000ULL};
   for (std::uint16_t i = 0U; i < 5U; ++i) {
-    const auto p = make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, i, ts_seq[i]);
-    EXPECT_EQ(b_mono.push(decode_point_packet(p.data(), p.size()), out_mono), 0U);
+    EXPECT_EQ(push_sph(b_mono, out_mono, i, ts_seq[i]), 0U);
   }
   ASSERT_EQ(out_mono.size(), 3U);
   EXPECT_EQ(out_mono[0].t_start_ns, ts_seq[0]);
   EXPECT_EQ(out_mono[1].t_start_ns, ts_seq[1]);
   EXPECT_EQ(out_mono[2].t_start_ns, ts_seq[3]);
-  EXPECT_TRUE(out_mono[1].udp_gap);
-  EXPECT_NE(out_mono[1].points.back().flags & kFlagUdpGap, 0);
-  EXPECT_TRUE(out_mono[2].udp_gap);
-  EXPECT_NE(out_mono[2].points.front().flags & kFlagUdpGap, 0);
+  EXPECT_TRUE(out_mono[1].udp_gap && (out_mono[1].points.back().flags & kFlagUdpGap) != 0);
+  EXPECT_TRUE(out_mono[2].udp_gap && (out_mono[2].points.front().flags & kFlagUdpGap) != 0);
   EXPECT_GT(b_mono.udp_breaks, 0U);
 
   // Oversized scan period (> UINT32 max ns) splits batches before t_ns offset can saturate.
   ScanFrameBuilder b_cap{5'000'000'000ULL};
   std::vector<ScanBatch> out_cap;
-  const auto o1 = make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, 1U, kPtpBaseNs);
-  const auto o2 =
-    make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, 2U, kPtpBaseNs + 4'300'000'000ULL);
-  const auto o3 =
-    make_spherical_pkt({{1000U, 9000U, 0U}}, 1U, 20U, 3U, kPtpBaseNs + 4'900'000'000ULL);
-  (void)b_cap.push(decode_point_packet(o1.data(), o1.size()), out_cap);
-  (void)b_cap.push(decode_point_packet(o2.data(), o2.size()), out_cap);
-  (void)b_cap.push(decode_point_packet(o3.data(), o3.size()), out_cap);
+  (void)push_sph(b_cap, out_cap, 1U, kPtpBaseNs);
+  (void)push_sph(b_cap, out_cap, 2U, kPtpBaseNs + 4'300'000'000ULL);
+  (void)push_sph(b_cap, out_cap, 3U, kPtpBaseNs + 4'900'000'000ULL);
   ASSERT_EQ(out_cap.size(), 1U);
   EXPECT_EQ(out_cap[0].t_start_ns, kPtpBaseNs);
   EXPECT_EQ(b_cap.cur.t_start_ns, kPtpBaseNs + 4'300'000'000ULL);
   EXPECT_LT(b_cap.cur.points.back().timestamp_ns - b_cap.cur.t_start_ns, kMaxScanOffsetNs);
+}
+
+TEST(DeviceRegistryTest, SelectsOneLidarFailClosed)
+{
+  DeviceRegistry one, cfg, reuse, autosel, missing;
+  EXPECT_FALSE(one.accepts(1U));
+  EXPECT_TRUE(one.observe(1U, "A") && one.accepts(1U));
+  EXPECT_FALSE(one.observe(2U, "B"));
+  EXPECT_TRUE(one.multi_fault && !one.accepts(1U) && !one.accepts(2U));
+
+  cfg.primary_serial = "B";
+  EXPECT_FALSE(cfg.observe(1U, "A"));
+  EXPECT_TRUE(cfg.observe(2U, "B") && !cfg.multi_fault && cfg.accepts(2U) && !cfg.accepts(1U));
+
+  reuse.primary_serial = "A";
+  EXPECT_TRUE(reuse.observe(1U, "A"));
+  EXPECT_FALSE(reuse.observe(1U, "B") || reuse.accepts(1U));
+  EXPECT_TRUE(autosel.observe(1U, "A"));
+  EXPECT_FALSE(autosel.observe(1U, "B"));
+  EXPECT_TRUE(autosel.multi_fault);
+
+  missing.primary_serial = "X";
+  EXPECT_FALSE(missing.observe(1U, "other") || missing.accepts(1U));
+}
+
+TEST(ConfigHandshakeTest, RetriesOnlyOnTimeoutAndFailsClosed)
+{
+  using Ack = ConfigHandshake::Ack;
+  ConfigHandshake hs;
+  EXPECT_TRUE(hs.ready());
+  hs.reset();
+  EXPECT_FALSE(hs.ready());
+  for (std::size_t i = 0U; i < 3U; ++i) {
+    EXPECT_TRUE(hs.begin(i));
+    EXPECT_EQ(hs.on_ack(i, true, false), Ack::kDone);
+  }
+  EXPECT_TRUE(hs.ready() && hs.on_ack(0U, true, false) == Ack::kIgnored);
+  hs.reset();
+  for (int k = 0; k < 2; ++k) {
+    EXPECT_TRUE(hs.begin(0U) && hs.on_ack(0U, false, true) == Ack::kRetry);
+  }
+  EXPECT_TRUE(hs.begin(0U) && hs.on_ack(0U, true, false) == Ack::kDone && !hs.ready());
+  hs.reset();  // Must-fail: 3rd timeout fails handshake; non-timeout error fails immediately.
+  for (int k = 0; k < 2; ++k) {
+    EXPECT_TRUE(hs.begin(1U) && hs.on_ack(1U, false, true) == Ack::kRetry);
+  }
+  EXPECT_TRUE(hs.begin(1U) && hs.on_ack(1U, false, true) == Ack::kFailed);
+  EXPECT_TRUE(hs.failed && !hs.ready() && !hs.begin(1U));
+  hs.reset();
+  EXPECT_TRUE(hs.begin(2U) && hs.on_ack(2U, false, false) == Ack::kFailed && !hs.ready());
+  hs.reset(ConfigHandshake::kCoreMask | (1U << 3U) | (1U << 4U));  // optional 5-cmd mask
+  for (std::size_t i = 0U; i < 4U; ++i) {
+    EXPECT_TRUE(hs.begin(i) && hs.on_ack(i, true, false) == Ack::kDone && !hs.ready());
+  }
+  EXPECT_TRUE(hs.begin(4U) && hs.on_ack(4U, true, false) == Ack::kDone && hs.ready());
+  EXPECT_FALSE(hs.begin(ConfigHandshake::kMaxCmds));
+  EXPECT_EQ(hs.on_ack(ConfigHandshake::kMaxCmds, true, false), Ack::kIgnored);
 }
 
 }  // namespace

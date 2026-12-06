@@ -3,6 +3,8 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
+#include <string>
 #include <utility>
 #include <vector>
 namespace livox_driver
@@ -58,6 +60,89 @@ struct UdpContinuityTracker
     prev = cnt;
     return brk;
   }
+};
+// Selects one lidar for the odometry stream; any ambiguity fails closed (no stream accepted).
+struct DeviceRegistry
+{
+  std::string primary_serial;
+  std::map<std::uint32_t, std::string> seen;
+  std::uint32_t primary{0U};
+  bool has_primary{false}, multi_fault{false};
+  bool observe(std::uint32_t h, const std::string & sn)
+  {
+    const auto it = seen.find(h);
+    const bool changed = it != seen.end() && it->second != sn;
+    if (changed && has_primary && primary == h) {
+      has_primary = false;
+    }
+    seen[h] = sn;
+    if (!primary_serial.empty()) {
+      if (sn == primary_serial) {
+        primary = h;
+        has_primary = true;
+      }
+    }
+    else if (changed || (has_primary && primary != h)) {
+      multi_fault = true;
+      has_primary = false;
+    }
+    else if (!multi_fault) {
+      primary = h;
+      has_primary = true;
+    }
+    return accepts(h);
+  }
+  [[nodiscard]] bool accepts(std::uint32_t h) const noexcept
+  {
+    return !multi_fault && has_primary && primary == h;
+  }
+};
+// Bitmask of SDK2 commands (0=spherical, 1=normal, 2=IMU, optional 3=scan_pattern, 4=dual_emit).
+struct ConfigHandshake
+{
+  enum class Ack : std::uint8_t
+  {
+    kIgnored,
+    kDone,
+    kRetry,
+    kFailed
+  };
+  static constexpr std::uint8_t kCoreMask = 0x07U, kMaxTries = 3U;
+  static constexpr std::size_t kMaxCmds = 5U;
+  std::uint8_t pending{0U};
+  std::array<std::uint8_t, kMaxCmds> tries{};
+  bool failed{false};
+  void reset(std::uint8_t mask = kCoreMask)
+  {
+    pending = mask;
+    tries = {};
+    failed = false;
+  }
+  [[nodiscard]] bool begin(std::size_t i)
+  {
+    const bool ok = i < kMaxCmds && ((pending >> i) & 1U) != 0U && tries[i] < kMaxTries;
+    if (ok) {
+      ++tries[i];
+    }
+    return ok;
+  }
+  Ack on_ack(std::size_t i, bool ok, bool timeout)
+  {
+    if (i >= kMaxCmds || ((pending >> i) & 1U) == 0U) {
+      return Ack::kIgnored;
+    }
+    if (ok) {
+      pending = static_cast<std::uint8_t>(pending & ~(1U << i));
+      return Ack::kDone;
+    }
+    if (timeout && tries[i] < kMaxTries) {
+      return Ack::kRetry;
+    }
+    pending = 0U;
+    failed = true;
+    return Ack::kFailed;
+  }
+  [[nodiscard]] bool ready() const noexcept { return !failed && pending == 0U; }
 };
 struct ScanBatch
 {

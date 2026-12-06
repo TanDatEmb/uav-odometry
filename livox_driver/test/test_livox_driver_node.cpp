@@ -80,6 +80,41 @@ TEST(LivoxDriverNodeTest, ImuMessageConvertsGToMps2Once)
   EXPECT_DOUBLE_EQ(msg.orientation_covariance[0], -1.0);
 }
 
+TEST(LivoxDriverNodeTest, HealthFlagsStaleAndDeviceFaults)
+{
+  using DS = diagnostic_msgs::msg::DiagnosticStatus;
+  constexpr std::uint64_t kT0 = 1'000'000'000ULL, kStale = 500'000'000ULL;
+  DriverHealth h;
+  h.ptp_locked = true;
+  h.config_ready = true;
+  h.last_pt_steady_ns = h.last_imu_steady_ns = kT0;
+  auto level = [&](const DriverHealth & x, std::uint64_t now) {
+    return build_health_msg(x, rclcpp::Time(0), now, kStale).status[0];
+  };
+  EXPECT_EQ(level(h, kT0 + 400'000'000ULL).level, DS::OK);
+  // Must-fail: both streams silent for > 500 ms -> WARN stale (cable pulled).
+  EXPECT_EQ(level(h, kT0 + 600'000'000ULL).level, DS::WARN);
+  EXPECT_EQ(level(h, kT0 + 600'000'000ULL).message, "stale");
+  // Must-fail: one stream silent (IMU never seen) is also stale.
+  auto no_imu = h;
+  no_imu.last_imu_steady_ns = 0U;
+  EXPECT_EQ(level(no_imu, kT0 + 100'000'000ULL).message, "stale");
+  // Must-fail: two lidars without a configured primary serial -> ERROR.
+  auto two = h;
+  two.multi_device_fault = true;
+  EXPECT_EQ(level(two, kT0).level, DS::ERROR);
+  EXPECT_EQ(level(two, kT0).message, "multi_device_fault");
+  // Must-fail: failed SDK2 handshake -> ERROR; still configuring -> WARN.
+  auto failed = h;
+  failed.config_failed = true;
+  failed.config_ready = false;
+  EXPECT_EQ(level(failed, kT0).message, "config_failed");
+  EXPECT_EQ(level(failed, kT0).level, DS::ERROR);
+  auto wait = h;
+  wait.config_ready = false;
+  EXPECT_EQ(level(wait, kT0).message, "configuring");
+}
+
 TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
 {
   // Proves linking liblivox_lidar_sdk_static.a with -Wl,--exclude-libs does not crash rclcpp::init.
@@ -172,6 +207,23 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
   bad_node->ingest_point_packet(p2.data(), p2.size());
   rclcpp::spin_some(bad_node);
   ASSERT_EQ(rx_pts.size(), 1U);
+
+  // Must-fail: Cartesian-high packets (data_type 1) while spherical is configured are rejected,
+  // counted, never published, and latch a break.
+  std::vector<std::uint8_t> cart(50U, 0U);
+  const std::uint16_t cart_len = 50U, cart_iv = 20U, cart_n = 1U, cart_cnt = 3U;
+  const std::uint64_t cart_ts = kPtpNs + 400'000'000ULL;
+  std::memcpy(cart.data() + 1U, &cart_len, 2U);
+  std::memcpy(cart.data() + 3U, &cart_iv, 2U);
+  std::memcpy(cart.data() + 5U, &cart_n, 2U);
+  std::memcpy(cart.data() + 7U, &cart_cnt, 2U);
+  cart[10U] = 1U;
+  cart[11U] = 1U;
+  std::memcpy(cart.data() + 28U, &cart_ts, 8U);
+  bad_node->ingest_point_packet(cart.data(), cart.size());
+  rclcpp::spin_some(bad_node);
+  EXPECT_EQ(bad_node->health_snapshot().wrong_type_pkts, 1U);
+  EXPECT_EQ(rx_pts.size(), 1U);
   bad_node.reset();
 
   // Must-fail: second SDK2 node in same process fails closed (sdk_error) without killing node 1!
@@ -200,6 +252,61 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
   EXPECT_FALSE(n3->health_snapshot().sdk_error);
   n3.reset();
   std::remove(tmp_cfg.c_str());
+
+  // Zero-JSON host_ip portability: empty config_path + host_ip initiates SDK2 cleanly and guards singleton.
+  rclcpp::NodeOptions hip_opts;
+  hip_opts.parameter_overrides({
+    rclcpp::Parameter("host_ip", std::string("127.0.0.1")),
+    rclcpp::Parameter("lidar_frame_id", std::string("mid360s_front_lidar")),
+    rclcpp::Parameter("imu_frame_id", std::string("mid360s_front_imu")),
+    rclcpp::Parameter("scan_pattern", 1),
+    rclcpp::Parameter("dual_emit", 0),
+  });
+  auto hip_node = std::make_shared<LivoxDriverNode>(hip_opts);
+  EXPECT_FALSE(hip_node->health_snapshot().sdk_error);
+  EXPECT_FALSE(hip_node->health_snapshot().config_failed);
+  auto hip_dup = std::make_shared<LivoxDriverNode>(hip_opts);
+  EXPECT_TRUE(hip_dup->health_snapshot().sdk_error);
+  hip_dup.reset();
+  // Verify custom frame_id overrides appear on published PointCloud2 and Imu messages.
+  std::vector<sensor_msgs::msg::PointCloud2> rx_hip_pts;
+  std::vector<sensor_msgs::msg::Imu> rx_hip_imu;
+  auto sub_hip_pts = hip_node->create_subscription<sensor_msgs::msg::PointCloud2>(
+    "/livox/points", rclcpp::SensorDataQoS(),
+    [&](const sensor_msgs::msg::PointCloud2::SharedPtr msg) { rx_hip_pts.push_back(*msg); });
+  auto sub_hip_imu = hip_node->create_subscription<sensor_msgs::msg::Imu>(
+    "/livox/imu", rclcpp::SensorDataQoS(),
+    [&](const sensor_msgs::msg::Imu::SharedPtr msg) { rx_hip_imu.push_back(*msg); });
+  hip_node->ingest_imu_packet(good_imu.data(), good_imu.size());
+  hip_node->ingest_point_packet(p1.data(), p1.size());
+  hip_node->ingest_point_packet(p2.data(), p2.size());
+  rclcpp::spin_some(hip_node);
+  ASSERT_EQ(rx_hip_imu.size(), 1U);
+  EXPECT_EQ(rx_hip_imu[0].header.frame_id, "mid360s_front_imu");
+  ASSERT_EQ(rx_hip_pts.size(), 1U);
+  EXPECT_EQ(rx_hip_pts[0].header.frame_id, "mid360s_front_lidar");
+  hip_node.reset();
+
+  // Must-fail: invalid scan_pattern (9) and dual_emit (2) fail closed without starting SDK2.
+  rclcpp::NodeOptions bad_pat_opts;
+  bad_pat_opts.parameter_overrides({rclcpp::Parameter("scan_pattern", 9)});
+  auto bad_pat = std::make_shared<LivoxDriverNode>(bad_pat_opts);
+  EXPECT_TRUE(bad_pat->health_snapshot().config_failed);
+  EXPECT_FALSE(bad_pat->health_snapshot().config_ready);
+  EXPECT_EQ(
+    build_health_msg(bad_pat->health_snapshot(), bad_pat->now()).status[0].level,
+    diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+  bad_pat.reset();
+
+  rclcpp::NodeOptions bad_dual_opts;
+  bad_dual_opts.parameter_overrides({rclcpp::Parameter("dual_emit", 2)});
+  auto bad_dual = std::make_shared<LivoxDriverNode>(bad_dual_opts);
+  EXPECT_TRUE(bad_dual->health_snapshot().config_failed);
+  EXPECT_FALSE(bad_dual->health_snapshot().config_ready);
+  EXPECT_EQ(
+    build_health_msg(bad_dual->health_snapshot(), bad_dual->now()).status[0].level,
+    diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+  bad_dual.reset();
 
   node.reset();
   rclcpp::shutdown();

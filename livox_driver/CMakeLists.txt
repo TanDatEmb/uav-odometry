@@ -19,7 +19,7 @@ ament_target_dependencies(livox_driver_component PUBLIC diagnostic_msgs rclcpp r
 rclcpp_components_register_node(livox_driver_component PLUGIN "livox_driver::LivoxDriverNode" EXECUTABLE livox_driver_node)
 install(TARGETS livox_driver_core livox_driver_component EXPORT export_${PROJECT_NAME} ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
 install(DIRECTORY include/ DESTINATION include)
-install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+install(DIRECTORY config launch DESTINATION share/${PROJECT_NAME})
 if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_packet_decoder test/test_packet_decoder.cpp)
