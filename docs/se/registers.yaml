@@ -12,7 +12,7 @@ requirements:
   - id: REQ-02
     level: system
     title: "Horizontal localization and path tracking accuracy"
-    spec: "Horizontal error <= 0.05 m (95%) and path tracking <= 0.25 m within calibrated ODD."
+    spec: "Localization budget 0.05 m and path tracking budget 0.25 m within calibrated ODD (M15); quantile/integrity metric finalized in #14/#16."
     verification: "core-sim L3, Gazebo SITL, independent RTK/PPK GT at M5"
     status: BASELINED
   - id: REQ-03
@@ -64,7 +64,7 @@ budgets:
     predicted: "Unclosed: t09=5ms @10m/s consumes 0.05m alone until nominal sync separated from fault threshold"
     measured: null
     uncertainty: "High until nominal DDS sync & LIO noise measured"
-    margin_rule: ">= 20% unallocated margin required before M1 freeze"
+    margin_rule: "TBD (owner-approved unallocated margin to be set in #14 / params_m15.yaml before M1 freeze)"
     owner: owner_and_estimator_lead
     gate: before_M1
     status: OPEN
@@ -79,7 +79,7 @@ budgets:
     predicted: "0.05 m point error; UAV pose impact via registration sensitivity pending M1"
     measured: null
     uncertainty: "Needs M1 registration sensitivity sweep"
-    margin_rule: "Maintain >= 5x margin at 5 rad/s"
+    margin_rule: "Keep rotational distortion < 0.26 m (M15 t08_ptp_max basis); margin target TBD pending M1 sensitivity sweep"
     owner: estimator_lead
     gate: before_M1
     status: OPEN
@@ -94,7 +94,7 @@ budgets:
     predicted: "< 0.5 ms nominal (AllocTrap verified zero heap alloc in M0-03)"
     measured: null
     uncertainty: "Measure under concurrent T2/MCAP load at M1"
-    margin_rule: "p99 <= 2.0 ms on dev PC and Orin NX"
+    margin_rule: "Stay within 5.0 ms (200 Hz IMU period, M13); tighter p99 margin target TBD (diagnostic) until approved in params_m15.yaml / ADR"
     owner: core_lead
     gate: M1
     status: TRACKED
@@ -124,7 +124,7 @@ budgets:
     predicted: "~50 MB"
     measured: null
     uncertainty: "Verify exact sizeof in WP-M0-07"
-    margin_rule: ">= 50% headroom under peak scan + IMU rates"
+    margin_rule: "Stay <= 128.0 MB (M15 DUYET tier2_ram_max; baseline estimate 50 MB); formal headroom target TBD in WP-M0-07"
     owner: recorder_lead
     gate: M0_WP07
     status: TRACKED
