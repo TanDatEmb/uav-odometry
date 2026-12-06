@@ -58,6 +58,12 @@ class GenParamsTest(unittest.TestCase):
         # Generated header compiles cleanly under rule 10 flags.
         comp = syntax_check_cpp('#include "odom_core/types/params_generated.hpp"\n', [self.tmp])
         self.assertEqual(comp.returncode, 0, comp.stderr)
+        # CMake install rules must also ship the build-time generated header.
+        cmake_text = (REPO / 'odom_core/CMakeLists.txt').read_text()
+        self.assertIn(
+            'install(FILES "${ODOM_PARAMS_HDR}" DESTINATION include/odom_core/types)',
+            cmake_text,
+        )
 
     def test_must_fail_null_duyet(self):
         doc = {'schema_version': 1, 'params': [

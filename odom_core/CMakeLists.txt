@@ -61,3 +61,4 @@ endif()
 
 install(TARGETS odom_core EXPORT odom_coreTargets ARCHIVE DESTINATION lib)
 install(DIRECTORY include/ DESTINATION include)
+install(FILES "${ODOM_PARAMS_HDR}" DESTINATION include/odom_core/types)
