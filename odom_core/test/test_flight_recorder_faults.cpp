@@ -4,6 +4,7 @@
 #include <dirent.h>
 #include <dlfcn.h>
 #include <gtest/gtest.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include <array>
@@ -24,6 +25,8 @@ namespace
 {
 std::atomic<int> g_readdir_calls_until_fail{-1};  // < 0: never fail
 std::atomic<int> g_incident_fsyncs{0};
+std::atomic<bool> g_fail_even_incident_fsync{false};  // header sync ok, close sync fails
+std::atomic<int> g_stat_mcap_until_fail{-1};          // < 0: never fail
 
 bool fd_is_incident(int fd)
 {
@@ -51,9 +54,26 @@ extern "C" int fsync(int fd)
   using Fn = int (*)(int);
   static const auto real = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "fsync"));
   if (fd_is_incident(fd)) {
-    g_incident_fsyncs.fetch_add(1);
+    const int nth = g_incident_fsyncs.fetch_add(1) + 1;
+    if (g_fail_even_incident_fsync.load() && (nth % 2) == 0) {
+      errno = EIO;
+      return -1;
+    }
   }
   return real(fd);
+}
+
+extern "C" int stat(const char * path, struct stat * buf)
+{
+  using Fn = int (*)(const char *, struct stat *);
+  static const auto real = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "stat"));
+  const std::string name(path);
+  const bool mcap = name.size() > 5U && name.compare(name.size() - 5U, 5U, ".mcap") == 0;
+  if (mcap && g_stat_mcap_until_fail.load() >= 0 && g_stat_mcap_until_fail.fetch_sub(1) == 0) {
+    errno = EIO;
+    return -1;
+  }
+  return real(path, buf);
 }
 
 namespace
@@ -205,5 +225,89 @@ TEST(FlightRecorderInteractionDeathTest, StartRefusesWhenIndexScanFails)
       std::_Exit(rc != ErrorCode::kOk && fs::file_size(dir.path() / "seg_0000.mcap") == 4U ? 0 : 2);
     },
     ::testing::ExitedWithCode(0), "");
+}
+
+TEST(FlightRecorderInteractionDeathTest, MetadataErrorKeepsIncident)
+{
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+    {
+      TmpDir dir("stat_eio");
+      fs::create_directories(dir.path() / "incidents");
+      const auto inc = dir.path() / "incidents" / "inc_0000.mcap";
+      std::ofstream(inc) << "eleven byte";
+      FlightRecorder rec;
+      RecorderConfig cfg{};
+      cfg.output_dir = dir.path().string();
+      cfg.boot_header = valid_hdr();
+      cfg.tier2_rec_cap = 64U;
+      cfg.tier2_ckpt_cap = 2U;
+      if (rec.start(cfg) != ErrorCode::kOk) {
+        std::_Exit(3);
+      }
+      g_stat_mcap_until_fail = 0;  // first .mcap stat is the incident file's size
+      const std::uint32_t pruned = rec.enforce_quota();
+      g_stat_mcap_until_fail = -1;
+      // file_size() error must not read as a full 3 GB incident quota.
+      std::_Exit((pruned == 0U && fs::exists(inc) && rec.io_error_count() > 0U) ? 0 : 2);
+    },
+    ::testing::ExitedWithCode(0), "");
+}
+
+TEST(FlightRecorderInteractionDeathTest, StopEndsWhenIncidentCloseFails)
+{
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  EXPECT_EXIT(
+    {
+      alarm(10);  // a hung stop() dies on SIGALRM, which fails the expected exit code
+      TmpDir dir("stop_eio");
+      FlightRecorder rec;
+      RecorderConfig cfg{};
+      cfg.output_dir = dir.path().string();
+      cfg.boot_header = valid_hdr();
+      cfg.tier2_rec_cap = 64U;
+      cfg.tier2_ckpt_cap = 2U;
+      cfg.max_drain_batch = 1U;
+      if (rec.start(cfg) != ErrorCode::kOk) {
+        std::_Exit(3);
+      }
+      const std::uint8_t payload[8] = {5U};
+      for (int idx = 1; idx <= 2; ++idx) {  // even count: the failing close lands in drain_step
+        (void)rec.try_push_record(
+          ProducerLane::kT2, LogChannel::kTier2Imu,
+          CoreTimeNs{static_cast<std::int64_t>(idx) * 500'000'000LL}, payload, sizeof(payload));
+      }
+      rec.request_incident(9U, CoreTimeNs{2'000'000'000LL});
+      g_fail_even_incident_fsync = true;
+      const bool stopped_clean = rec.stop();
+      std::_Exit(!stopped_clean ? 0 : 2);
+    },
+    ::testing::ExitedWithCode(0), "");
+}
+
+TEST(FlightRecorderInteraction, SecondIncidentAfterCooldown)
+{
+  TmpDir dir("two_incidents");
+  FlightRecorder rec;
+  RecorderConfig cfg{};
+  cfg.output_dir = dir.path().string();
+  cfg.boot_header = valid_hdr();
+  cfg.tier2_rec_cap = 256U;
+  cfg.tier2_ckpt_cap = 2U;
+  ASSERT_EQ(rec.start(cfg), ErrorCode::kOk);
+  const std::array<std::uint8_t, 8> payload{1U};
+  for (int sec = 1; sec <= 90; ++sec) {
+    const CoreTimeNs now{static_cast<std::int64_t>(sec) * 1'000'000'000LL};
+    ASSERT_EQ(
+      rec.try_push_record(ProducerLane::kT2, LogChannel::kTier2Imu, now, payload.data(), 8U),
+      ErrorCode::kOk);
+    if (sec == 20 || sec == 60) {
+      rec.request_incident(1U, now);  // 40 s apart: outside the 30 s cooldown
+    }
+    (void)rec.drain_once(now);
+  }
+  // Both requests must be served: claim released and pending cleared, in that order.
+  EXPECT_EQ(rec.incident_count(), 2U);
+  EXPECT_TRUE(rec.stop());
 }
 }  // namespace

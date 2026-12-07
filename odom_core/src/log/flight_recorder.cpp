@@ -3,11 +3,11 @@
 
 #include <algorithm>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <optional>
 
+#include "log_dir_scan.hpp"
 #include "odom_core/types/params_generated.hpp"
 namespace uav_odom::log
 {
@@ -17,11 +17,9 @@ namespace
 namespace fs = std::filesystem;
 constexpr std::size_t kNumChan = 8U, kNumBufCap = 64U;
 constexpr double kGiga = 1.0e9, kMegaSi = 1.0e6;  // M15 sizes are SI: 1 MB = 1e6 B, 1 GB = 1e9 B
-constexpr int kDecBase = 10;
 constexpr const char * kTopics[kNumChan]{"/odom/t1",      "/odom/t2",    "/odom/inno",
                                          "/odom/event",   "/odom/ckpt",  "/odom/t2_imu",
                                          "/odom/t2_scan", "/odom/t3_raw"};
-using FileVec = std::vector<std::pair<fs::file_time_type, fs::path>>;
 constexpr std::uint16_t ch_u16(LogChannel c) noexcept { return static_cast<std::uint16_t>(c); }
 bool chk_io(std::atomic<std::uint64_t> & cnt, bool ok) noexcept
 {
@@ -43,57 +41,6 @@ std::size_t cp_payload_bytes(const T1Checkpoint & cp) noexcept
   return static_cast<std::size_t>(
            cp.oosm_blob.data() - reinterpret_cast<const std::uint8_t *>(&cp)) +
          std::min<std::size_t>(cp.oosm_bytes, kOosmRingBytes);
-}
-void bump_next_index(const fs::path & file, const std::string & head, std::uint32_t & next_idx)
-{
-  const std::string stem = file.stem().string();
-  if (stem.rfind(head, 0U) != 0U || stem.size() <= head.size()) {
-    return;
-  }
-  char * end = nullptr;
-  const auto val = std::strtoul(stem.c_str() + head.size(), &end, kDecBase);
-  next_idx = (*end == '\0') ? std::max(next_idx, static_cast<std::uint32_t>(val) + 1U) : next_idx;
-}
-// Total .mcap bytes in dir, or nullopt when the directory cannot be read completely. Uses the
-// non-throwing increment(ec): the core is built without exceptions, so a throw would terminate.
-std::optional<std::uint64_t> scan_dir(
-  const std::string & dir, const char * pfx, const std::string & skip, FileVec * out,
-  std::uint32_t * next_idx = nullptr) noexcept
-{
-  std::error_code ec;
-  std::uint64_t total = 0U;
-  const std::string head = (pfx != nullptr) ? (std::string(pfx) + "_") : "";
-  for (fs::directory_iterator it(dir, ec), end; !ec && it != end; it.increment(ec)) {
-    std::error_code entry_ec;
-    if (!it->is_regular_file(entry_ec) || it->path().extension() != ".mcap") {
-      continue;
-    }
-    total += it->file_size(entry_ec);
-    if (out != nullptr && it->path().string() != skip) {
-      out->emplace_back(it->last_write_time(entry_ec), it->path());
-    }
-    if (next_idx != nullptr) {
-      bump_next_index(it->path(), head, *next_idx);
-    }
-  }
-  return ec ? std::nullopt : std::optional<std::uint64_t>(total);
-}
-std::uint32_t prune_oldest(FileVec & files, std::uint64_t & total, std::uint64_t cap) noexcept
-{
-  if (cap == 0U || total < cap) {
-    return 0U;
-  }
-  std::error_code ec;
-  std::sort(files.begin(), files.end());
-  std::uint32_t deleted = 0U;
-  for (std::size_t idx = 0U; idx < files.size() && total >= cap; ++idx) {
-    const auto file_bytes = fs::file_size(files[idx].second, ec);
-    if (fs::remove(files[idx].second, ec)) {
-      total -= std::min(total, static_cast<std::uint64_t>(file_bytes));
-      ++deleted;
-    }
-  }
-  return deleted;
 }
 }  // namespace
 std::size_t FlightRecorder::drain_once(CoreTimeNs now_ns) noexcept
@@ -149,8 +96,12 @@ bool FlightRecorder::stop() noexcept
   if (!active_.exchange(false, std::memory_order_acq_rel)) {
     return true;
   }
-  while (drain_step(CoreTimeNs{last_fsync_ns_}) > 0U ||
-         (inc_pending_.load(std::memory_order_acquire) && step_incident(last_fsync_ns_))) {
+  // A failed incident export is retried by later drains, but shutdown gives up on the first
+  // failure so a storage fault cannot hang stop() and the destructor.
+  const std::uint32_t failures_before = inc_fail_count_;
+  while (inc_fail_count_ == failures_before &&
+         (drain_step(CoreTimeNs{last_fsync_ns_}) > 0U ||
+          (inc_pending_.load(std::memory_order_acquire) && step_incident(last_fsync_ns_)))) {
   }
   return chk_io(io_error_count_, writer_.close()) &&
          !inc_pending_.load(std::memory_order_acquire) &&
@@ -332,6 +283,7 @@ bool FlightRecorder::step_incident(std::int64_t now_ns) noexcept
       inc_reason_.load(std::memory_order_relaxed), inc_trigger_ns_.load(std::memory_order_relaxed)};
     if (!open_writer(
           inc_writer_, seg_path(cfg_.output_dir, "incidents/inc", next_inc_idx_), &meta)) {
+      ++inc_fail_count_;
       return false;
     }
     begin_incident(now_ns);
@@ -359,11 +311,15 @@ bool FlightRecorder::step_incident(std::int64_t now_ns) noexcept
     return true;
   }
   if (!chk_io(io_error_count_, inc_writer_.close() && inc_ok_)) {
+    ++inc_fail_count_;
     return false;
   }
   last_inc_ns_.store(inc_trigger_ns_.load(std::memory_order_relaxed), std::memory_order_release);
   has_inc_.store(true, std::memory_order_release);
-  inc_pending_ = inc_claimed_ = false;
+  // Order matters: a producer may claim the moment the claim is released, and its new request
+  // must not be erased by a later store to the pending flag.
+  inc_pending_.store(false, std::memory_order_release);
+  inc_claimed_.store(false, std::memory_order_release);
   ++inc_count_;
   ++next_inc_idx_;
   return true;

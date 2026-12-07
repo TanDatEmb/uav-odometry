@@ -130,7 +130,7 @@ private:
   McapWriter writer_{}, inc_writer_{};
   bool seg_has_time_{false}, inc_cap_warn_{false}, inc_ok_{true};
   std::uint32_t seg_count_{0U}, inc_count_{0U}, next_seg_idx_{0U}, next_inc_idx_{0U}, msg_seq_{0U},
-    inc_seq_{0U}, first_lane_{0U};
+    inc_seq_{0U}, first_lane_{0U}, inc_fail_count_{0U};
   std::int64_t seg_start_ns_{0}, last_fsync_ns_{0}, inc_fsync_ns_{0}, inc_t0_{0}, inc_t1_{0};
   std::array<std::int64_t, kProducerCount> last_rec_ns_{};
   std::array<types::SpscQueue<LogRecord, kLogQueueCap>, kProducerCount> queues_{};

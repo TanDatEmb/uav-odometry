@@ -36,7 +36,7 @@ add_custom_command(OUTPUT "${ODOM_PARAMS_HDR}"
   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../docs/icd/params_m15.yaml"
     "${CMAKE_CURRENT_SOURCE_DIR}/../ci/scripts/gen_params.py")
 add_library(odom_core src/build_info.cpp src/map/oct_vox_map.cpp src/log/mcap_writer.cpp
-  src/log/flight_recorder.cpp "${ODOM_PARAMS_HDR}")
+  src/log/flight_recorder.cpp src/log/log_dir_scan.cpp "${ODOM_PARAMS_HDR}")
 add_library(odom_core::odom_core ALIAS odom_core)
 target_include_directories(odom_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<BUILD_INTERFACE:${ODOM_GEN_INC}>
