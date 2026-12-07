@@ -501,4 +501,4 @@ review_findings:
     disposition: Accepted
     status: Planned
     issue_or_pr: "#19"
-    process_action: "Owner + independent review verification after Pilot WP-M0-05 completes"
+    process_action: "Owner + independent review verification after Pilot WP-M0-05 completes. Owner disposition 2026-12-07 (issue #29): stays Planned until (a) WP-M0-09 shows the pre-code Complexity Snapshot (reviewed by the owner or reviewer before any implementation PR is opened) and the workflow are effective, measured by fewer cascade regressions and stateful/fault-injection test coverage, and (b) the dev-machine ASM-06 benchmark is recorded in BDG-05"
