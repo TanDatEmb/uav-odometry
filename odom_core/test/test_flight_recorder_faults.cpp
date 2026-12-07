@@ -1,16 +1,8 @@
 // Combined-scenario and fault-injection tests for FlightRecorder (M16, issue #29 item C).
-// This binary interposes readdir() and fsync() so storage faults and incident durability are
-// observable; it is kept apart from odom_core_tests so the interposers affect no other test.
-#include <dirent.h>
-#include <dlfcn.h>
 #include <gtest/gtest.h>
-#include <sys/stat.h>
 #include <unistd.h>
 
 #include <array>
-#include <atomic>
-#include <cerrno>
-#include <climits>
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
@@ -18,69 +10,16 @@
 #include <memory>
 #include <string>
 
+#include "fr_fault_hooks.hpp"
 #include "fr_test_util.hpp"
 #include "odom_core/log/flight_recorder.hpp"
 
 namespace
 {
-std::atomic<int> g_readdir_calls_until_fail{-1};  // < 0: never fail
-std::atomic<int> g_incident_fsyncs{0};
-std::atomic<bool> g_fail_even_incident_fsync{false};  // header sync ok, close sync fails
-std::atomic<int> g_fail_nth_incident_fsync{-1};       // fail only this 1-based incident fsync
-std::atomic<int> g_stat_mcap_until_fail{-1};          // < 0: never fail
-
-bool fd_is_incident(int fd)
-{
-  std::array<char, PATH_MAX> target{};
-  const std::string link = "/proc/self/fd/" + std::to_string(fd);
-  const ssize_t len = ::readlink(link.c_str(), target.data(), target.size() - 1U);
-  return len > 0 && std::string(target.data(), static_cast<std::size_t>(len)).find("/incidents/") !=
-                      std::string::npos;
-}
-}  // namespace
-
-extern "C" struct dirent * readdir(DIR * dirp)
-{
-  using Fn = struct dirent * (*)(DIR *);
-  static const auto real = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "readdir"));
-  if (g_readdir_calls_until_fail.load() >= 0 && g_readdir_calls_until_fail.fetch_sub(1) == 0) {
-    errno = EIO;
-    return nullptr;
-  }
-  return real(dirp);
-}
-
-extern "C" int fsync(int fd)
-{
-  using Fn = int (*)(int);
-  static const auto real = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "fsync"));
-  if (fd_is_incident(fd)) {
-    const int nth = g_incident_fsyncs.fetch_add(1) + 1;
-    if ((g_fail_even_incident_fsync.load() && (nth % 2) == 0) || nth == g_fail_nth_incident_fsync) {
-      errno = EIO;
-      return -1;
-    }
-  }
-  return real(fd);
-}
-
-extern "C" int stat(const char * path, struct stat * buf)
-{
-  using Fn = int (*)(const char *, struct stat *);
-  static const auto real = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "stat"));
-  const std::string name(path);
-  const bool mcap = name.size() > 5U && name.compare(name.size() - 5U, 5U, ".mcap") == 0;
-  if (mcap && g_stat_mcap_until_fail.load() >= 0 && g_stat_mcap_until_fail.fetch_sub(1) == 0) {
-    errno = EIO;
-    return -1;
-  }
-  return real(path, buf);
-}
-
-namespace
-{
 using namespace fr_util;
 using namespace uav_odom::log;
+using fr_fault::count_channel;
+using fr_fault::open_incident_fds;
 using uav_odom::types::CoreTimeNs;
 using uav_odom::types::ErrorCode;
 namespace fs = std::filesystem;
@@ -88,23 +27,6 @@ namespace fs = std::filesystem;
 constexpr std::int64_t kTickNs = 100'000'000LL;  // 10 Hz drain loop
 constexpr int kPerLanePerTick = 8;               // each lane pushes one max_drain_batch per tick
 
-std::size_t count_channel(const fs::path & dir, const char * prefix, LogChannel ch)
-{
-  std::size_t total = 0U;
-  for (const auto & ent : fs::directory_iterator(dir)) {
-    if (ent.path().filename().string().rfind(prefix, 0U) == 0U) {
-      for (const auto & msg : read_mcap_msgs(ent.path())) {
-        total += (msg.channel == static_cast<std::uint16_t>(ch)) ? 1U : 0U;
-      }
-    }
-  }
-  return total;
-}
-
-// Sustained two-lane traffic that is faster than the incident export, plus segment rotation,
-// quota enforcement every tick and a 1 s fsync period, all while one incident streams out.
-// Rejects all three known faulty designs: ring overwrite loses unread window records,
-// stalling the drain drops Tier-1 records, and a shared fsync deadline starves the incident.
 TEST(FlightRecorderInteraction, IncidentUnderLoadRotationQuota)
 {
   TmpDir dir("interaction");
@@ -286,105 +208,4 @@ TEST(FlightRecorderInteractionDeathTest, StopEndsWhenIncidentCloseFails)
     ::testing::ExitedWithCode(0), "");
 }
 
-int open_incident_fds()
-{
-  int found = 0;
-  for (const auto & ent : fs::directory_iterator("/proc/self/fd")) {
-    std::error_code ec;
-    const auto target = fs::read_symlink(ent.path(), ec).string();
-    found += (!ec && target.find("/incidents/") != std::string::npos) ? 1 : 0;
-  }
-  return found;
-}
-
-TEST(FlightRecorderInteraction, StopClosesAbandonedIncident)
-{
-  TmpDir dir("stop_abandon");
-  FlightRecorder rec;
-  RecorderConfig cfg{};
-  cfg.output_dir = dir.path().string();
-  cfg.boot_header = valid_hdr();
-  cfg.tier2_rec_cap = 64U;
-  cfg.tier2_ckpt_cap = 2U;
-  cfg.max_drain_batch = 1U;
-  ASSERT_EQ(rec.start(cfg), ErrorCode::kOk);
-  const std::array<std::uint8_t, 8> payload{5U};
-  for (int idx = 1; idx <= 4; ++idx) {
-    ASSERT_EQ(
-      rec.try_push_record(
-        ProducerLane::kT2, LogChannel::kTier2Imu,
-        CoreTimeNs{static_cast<std::int64_t>(idx) * 500'000'000LL}, payload.data(), payload.size()),
-      ErrorCode::kOk);
-  }
-  rec.request_incident(9U, CoreTimeNs{2'000'000'000LL});
-  g_incident_fsyncs = 0;
-  g_fail_nth_incident_fsync = 2;  // header sync ok, first close sync fails
-  EXPECT_FALSE(rec.stop());
-  g_fail_nth_incident_fsync = -1;
-  EXPECT_EQ(open_incident_fds(), 0) << "stop() left an incident writer open";
-}
-
-TEST(FlightRecorderInteraction, RestartDropsStaleQueuedRecords)
-{
-  TmpDir old_dir("restart_old"), new_dir("restart_new");
-  FlightRecorder rec;
-  RecorderConfig cfg{};
-  cfg.output_dir = old_dir.path().string();
-  cfg.boot_header = valid_hdr();
-  cfg.tier2_rec_cap = 64U;
-  cfg.tier2_ckpt_cap = 2U;
-  cfg.max_drain_batch = 1U;
-  ASSERT_EQ(rec.start(cfg), ErrorCode::kOk);
-  const std::array<std::uint8_t, 8> payload{5U};
-  auto push = [&](std::int64_t t_ns) {
-    ASSERT_EQ(
-      rec.try_push_record(
-        ProducerLane::kT1, LogChannel::kT1, CoreTimeNs{t_ns}, payload.data(), payload.size()),
-      ErrorCode::kOk);
-  };
-  push(500'000'000LL);
-  push(1'000'000'000LL);
-  (void)rec.drain_once(CoreTimeNs{1'000'000'000LL});  // 1 record per call and lane
-  (void)rec.drain_once(CoreTimeNs{1'000'000'000LL});
-  rec.request_incident(9U, CoreTimeNs{2'000'000'000LL});
-  g_incident_fsyncs = 0;
-  (void)rec.drain_once(CoreTimeNs{13'000'000'000LL});  // opens the incident, exports 1 of 2
-  for (int idx = 0; idx < 3; ++idx) {
-    push(13'000'000'000LL + idx);  // still queued when stop() starts
-  }
-  g_fail_nth_incident_fsync = 2;  // the close sync of that incident fails inside stop()
-  EXPECT_FALSE(rec.stop());
-  g_fail_nth_incident_fsync = -1;
-  cfg.output_dir = new_dir.path().string();
-  ASSERT_EQ(rec.start(cfg), ErrorCode::kOk);
-  EXPECT_TRUE(rec.stop());
-  EXPECT_EQ(count_channel(new_dir.path(), "seg_", LogChannel::kT1), 0U)
-    << "records queued before the failed stop leaked into the new session";
-}
-
-TEST(FlightRecorderInteraction, SecondIncidentAfterCooldown)
-{
-  TmpDir dir("two_incidents");
-  FlightRecorder rec;
-  RecorderConfig cfg{};
-  cfg.output_dir = dir.path().string();
-  cfg.boot_header = valid_hdr();
-  cfg.tier2_rec_cap = 256U;
-  cfg.tier2_ckpt_cap = 2U;
-  ASSERT_EQ(rec.start(cfg), ErrorCode::kOk);
-  const std::array<std::uint8_t, 8> payload{1U};
-  for (int sec = 1; sec <= 90; ++sec) {
-    const CoreTimeNs now{static_cast<std::int64_t>(sec) * 1'000'000'000LL};
-    ASSERT_EQ(
-      rec.try_push_record(ProducerLane::kT2, LogChannel::kTier2Imu, now, payload.data(), 8U),
-      ErrorCode::kOk);
-    if (sec == 20 || sec == 60) {
-      rec.request_incident(1U, now);  // 40 s apart: outside the 30 s cooldown
-    }
-    (void)rec.drain_once(now);
-  }
-  // Both requests must be served: claim released and pending cleared, in that order.
-  EXPECT_EQ(rec.incident_count(), 2U);
-  EXPECT_TRUE(rec.stop());
-}
 }  // namespace
