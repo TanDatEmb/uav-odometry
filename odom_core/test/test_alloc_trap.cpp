@@ -207,12 +207,21 @@ TEST(AllocTrap, FlightRecorderHotZeroAllocs)
   ASSERT_EQ(rec.start(cfg), ErrorCode::kOk);
 
   const std::array<std::uint8_t, 32> payload{};
-  uav_odom::log::T1Checkpoint cp{};
+  static uav_odom::log::T1Checkpoint cp{};
+  cp.oosm_bytes = 64U;
+  cp.pending_ack_count = 1U;
   const AllocTrapScope trap;
   for (int idx = 0; idx < 64; ++idx) {
     const CoreTimeNs t_ns{static_cast<std::int64_t>(idx + 1) * 10'000'000LL};
     EXPECT_EQ(
-      rec.try_push_record(uav_odom::log::LogChannel::kT1, t_ns, payload.data(), payload.size()),
+      rec.try_push_record(
+        uav_odom::log::ProducerLane::kT1, uav_odom::log::LogChannel::kT1, t_ns, payload.data(),
+        payload.size()),
+      ErrorCode::kOk);
+    EXPECT_EQ(
+      rec.try_push_record(
+        uav_odom::log::ProducerLane::kT2, uav_odom::log::LogChannel::kTier2Imu, t_ns,
+        payload.data(), payload.size()),
       ErrorCode::kOk);
     if ((idx % 16) == 0) {
       cp.t_ns = t_ns;

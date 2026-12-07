@@ -50,7 +50,7 @@ if(ODOM_BUILD_TESTS)
   find_package(GTest REQUIRED)
   add_executable(odom_core_tests test/test_build_info.cpp
     test/test_types_and_concurrency.cpp test/test_oct_vox_map.cpp test/test_mcap_writer.cpp
-    test/test_flight_recorder.cpp)
+    test/test_flight_recorder.cpp test/test_flight_recorder_m16.cpp)
   # Tests may use exceptions (gtest); the library itself may not.
   target_compile_options(odom_core_tests PRIVATE -Wall -Wextra -Werror)
   target_link_libraries(odom_core_tests PRIVATE odom_core GTest::gtest_main)

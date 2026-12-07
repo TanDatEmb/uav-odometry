@@ -120,11 +120,11 @@ budgets:
     maturity: DUYET
     allowable: 128.0
     unit: MB
-    allocated: "30 s window * ~1.6 MB/s = ~50 MB (M15 DUYET tier2_ram_max)"
-    predicted: "~50 MB"
-    measured: 51.31
-    uncertainty: "Exact static sizeof in WP-M0-07: 53,799,176 B = 51.31 MiB (53.80 MB SI) = 6M*8B pts + 6k*96B Imu + 7*(6168B T1Ckpt + 740KB OOSM)"
-    margin_rule: "Stay <= 128.0 MB (M15 DUYET tier2_ram_max); measured 51.31 MiB (53.80 MB SI) gives 76.69 MiB (59.9%) headroom"
+    allocated: "30 s unified record ring + 7x full OOSM replay checkpoints (M15 DUYET tier2_ram_max)"
+    predicted: "~60 MB"
+    measured: 59.80
+    uncertainty: "Exact static sizeof in WP-M0-07: 59,804,352 B = 57.03 MiB (59.80 MB SI) = 92,160*592B LogRecord + 7*749,376B T1Checkpoint (incl. PendingScanPrior[8] + 740KB OOSM)"
+    margin_rule: "Stay <= 128.0 MB (M15 DUYET tier2_ram_max); measured 59.80 MB SI (57.03 MiB) gives 68.20 MB (53.3%) headroom"
     owner: recorder_lead
     gate: M0_WP07
     status: PASS

@@ -86,6 +86,7 @@ TEST(M16FlightRecorder, Tier2RamBudgetWithin128Mb)
   const std::size_t ram_bytes = FlightRecorder::full_tier2_ram_bytes();
   const double ram_mib = static_cast<double>(ram_bytes) / (1024.0 * 1024.0);
   EXPECT_EQ(sizeof(CompressedPoint), 8U);
+  EXPECT_EQ(sizeof(uav_odom::types::LidarInfoPacket), 520U);
   EXPECT_LE(ram_mib, uav_odom::params::kTier2RamMax.value);
 }
 
@@ -115,20 +116,23 @@ TEST(M16FlightRecorder, DropCountNonBlockingWhenFull)
   RecorderConfig cfg{};
   cfg.output_dir = dir.path().string();
   cfg.boot_header = valid_boot_header();
+  cfg.tier2_rec_cap = 256U;
+  cfg.tier2_ckpt_cap = 2U;
   ASSERT_EQ(rec->start(cfg), ErrorCode::kOk);
 
   const std::array<std::uint8_t, 16> payload{1U, 2U, 3U};
   for (std::size_t idx = 0U; idx < kLogQueueCap; ++idx) {
     EXPECT_EQ(
       rec->try_push_record(
-        LogChannel::kT1, CoreTimeNs{static_cast<std::int64_t>(idx + 1U)}, payload.data(),
-        payload.size()),
+        ProducerLane::kT1, LogChannel::kT1, CoreTimeNs{static_cast<std::int64_t>(idx + 1U)},
+        payload.data(), payload.size()),
       ErrorCode::kOk);
   }
   for (int extra = 0; extra < 5; ++extra) {
     EXPECT_EQ(
       rec->try_push_record(
-        LogChannel::kT1, CoreTimeNs{9999 + extra}, payload.data(), payload.size()),
+        ProducerLane::kT1, LogChannel::kT1, CoreTimeNs{9999 + extra}, payload.data(),
+        payload.size()),
       ErrorCode::kQueueFull);
   }
   EXPECT_EQ(rec->drop_count(), 5U);
@@ -142,7 +146,8 @@ TEST(M16FlightRecorder, CheckpointAndIncidentDumpWindow)
   RecorderConfig cfg{};
   cfg.output_dir = dir.path().string();
   cfg.boot_header = valid_boot_header();
-  cfg.tier2_ring_cap = 128U;
+  cfg.tier2_rec_cap = 128U;
+  cfg.tier2_ckpt_cap = 4U;
   cfg.incident_cap_bytes = 200U;
   ASSERT_EQ(rec->start(cfg), ErrorCode::kOk);
 
@@ -150,14 +155,19 @@ TEST(M16FlightRecorder, CheckpointAndIncidentDumpWindow)
   for (int sec = 1; sec <= 25; ++sec) {
     const std::int64_t t_ns = static_cast<std::int64_t>(sec) * 1'000'000'000LL;
     ASSERT_EQ(
-      rec->try_push_record(LogChannel::kTier2Imu, CoreTimeNs{t_ns}, buf.data(), buf.size()),
+      rec->try_push_record(
+        ProducerLane::kT2, LogChannel::kTier2Imu, CoreTimeNs{t_ns}, buf.data(), buf.size()),
       ErrorCode::kOk);
     if (sec == 20) {
-      T1Checkpoint cp{};
-      cp.t_ns = CoreTimeNs{t_ns};
-      cp.x_hat[0] = 4.25;
-      cp.oosm_crc32 = 0x12345678U;
-      ASSERT_EQ(rec->try_push_checkpoint(cp), ErrorCode::kOk);
+      auto cp = std::make_unique<T1Checkpoint>();
+      cp->t_ns = CoreTimeNs{t_ns};
+      cp->x_hat[0] = 4.25;
+      cp->pending_ack_count = 1U;
+      cp->pending_priors[0].scan_id = 77U;
+      cp->oosm_bytes = 64U;
+      cp->oosm_blob[63] = 0x5AU;
+      cp->oosm_crc32 = 0x12345678U;
+      ASSERT_EQ(rec->try_push_checkpoint(*cp), ErrorCode::kOk);
     }
     (void)rec->drain_once(CoreTimeNs{t_ns});
   }
@@ -168,7 +178,8 @@ TEST(M16FlightRecorder, CheckpointAndIncidentDumpWindow)
   for (int sec = 26; sec <= 36; ++sec) {
     const std::int64_t t_ns = static_cast<std::int64_t>(sec) * 1'000'000'000LL;
     ASSERT_EQ(
-      rec->try_push_record(LogChannel::kTier2Imu, CoreTimeNs{t_ns}, buf.data(), buf.size()),
+      rec->try_push_record(
+        ProducerLane::kT2, LogChannel::kTier2Imu, CoreTimeNs{t_ns}, buf.data(), buf.size()),
       ErrorCode::kOk);
     (void)rec->drain_once(CoreTimeNs{t_ns});
   }
@@ -185,11 +196,15 @@ TEST(M16FlightRecorder, CheckpointAndIncidentDumpWindow)
     off += 9U;
     ASSERT_LE(off + len, inc_raw.size());
     if (
-      op == 0x05U && len == 22U + sizeof(T1Checkpoint) &&
+      op == 0x05U && len > 22U &&
       read_u16_le(&inc_raw[off]) == static_cast<std::uint16_t>(LogChannel::kCheckpoint)) {
-      T1Checkpoint decoded{};
-      std::memcpy(&decoded, &inc_raw[off + 22U], sizeof(T1Checkpoint));
-      EXPECT_DOUBLE_EQ(decoded.x_hat[0], 4.25);
+      const std::size_t msg_len = static_cast<std::size_t>(len - 22U);
+      ASSERT_LT(msg_len, sizeof(T1Checkpoint));
+      auto decoded = std::make_unique<T1Checkpoint>();
+      std::memcpy(decoded.get(), &inc_raw[off + 22U], msg_len);
+      EXPECT_DOUBLE_EQ(decoded->x_hat[0], 4.25);
+      EXPECT_EQ(decoded->pending_priors[0].scan_id, 77U);
+      EXPECT_EQ(decoded->oosm_blob[63], 0x5AU);
       found_ckpt = true;
     }
     off += len;
@@ -211,6 +226,8 @@ TEST(M16FlightRecorder, RotatesQuotaProtectsIncidents)
   cfg.quota_bytes = 6000U;
   cfg.fifo_bytes = 2500U;
   cfg.incident_cap_bytes = 50000U;
+  cfg.tier2_rec_cap = 256U;
+  cfg.tier2_ckpt_cap = 4U;
   ASSERT_EQ(rec->start(cfg), ErrorCode::kOk);
 
   const std::array<std::uint8_t, 200> big{};
@@ -219,7 +236,8 @@ TEST(M16FlightRecorder, RotatesQuotaProtectsIncidents)
   for (int idx = 0; idx < 40; ++idx) {
     const std::int64_t t_ns = t_base + (static_cast<std::int64_t>(idx) * 100'000'000LL);
     ASSERT_EQ(
-      rec->try_push_record(LogChannel::kT1, CoreTimeNs{t_ns}, big.data(), big.size()),
+      rec->try_push_record(
+        ProducerLane::kT1, LogChannel::kT1, CoreTimeNs{t_ns}, big.data(), big.size()),
       ErrorCode::kOk);
     (void)rec->drain_once(CoreTimeNs{t_ns});
   }
@@ -234,41 +252,53 @@ TEST(M16FlightRecorder, RotatesQuotaProtectsIncidents)
   EXPECT_TRUE(rec->stop());
 }
 
-TEST(M16FlightRecorder, ConcurrentProducerAndDrainNoRace)
+TEST(M16FlightRecorder, ConcurrentLanesNoRace)
 {
   TempDir dir("concurrent");
   auto rec = std::make_unique<FlightRecorder>();
   RecorderConfig cfg{};
   cfg.output_dir = dir.path().string();
   cfg.boot_header = valid_boot_header();
+  cfg.tier2_rec_cap = 512U;
+  cfg.tier2_ckpt_cap = 4U;
   ASSERT_EQ(rec->start(cfg), ErrorCode::kOk);
 
-  std::atomic<bool> done{false};
-  std::thread producer([&]() {
+  std::atomic<int> done{0};
+  std::thread t1([&]() {
     const std::array<std::uint8_t, 16> p{1U, 2U, 3U, 4U};
+    auto cp = std::make_unique<T1Checkpoint>();
     for (int idx = 1; idx <= 200; ++idx) {
       const auto t = CoreTimeNs{static_cast<std::int64_t>(idx) * 50'000'000LL};
-      (void)rec->try_push_record(LogChannel::kT1, t, p.data(), p.size());
+      (void)rec->try_push_record(ProducerLane::kT1, LogChannel::kT1, t, p.data(), p.size());
       if ((idx % 50) == 0) {
-        T1Checkpoint cp{};
-        cp.t_ns = t;
-        (void)rec->try_push_checkpoint(cp);
+        cp->t_ns = t;
+        (void)rec->try_push_checkpoint(*cp);
       }
       if (idx == 100) {
         rec->request_incident(3U, t);
       }
       std::this_thread::yield();
     }
-    done.store(true, std::memory_order_release);
+    done.fetch_add(1, std::memory_order_release);
+  });
+  std::thread t2([&]() {
+    const std::array<std::uint8_t, 16> p{5U, 6U, 7U, 8U};
+    for (int idx = 1; idx <= 200; ++idx) {
+      const auto t = CoreTimeNs{static_cast<std::int64_t>(idx) * 50'000'000LL};
+      (void)rec->try_push_record(ProducerLane::kT2, LogChannel::kTier2Imu, t, p.data(), p.size());
+      std::this_thread::yield();
+    }
+    done.fetch_add(1, std::memory_order_release);
   });
 
   std::int64_t clock_ns = 0;
-  while (!done.load(std::memory_order_acquire)) {
+  while (done.load(std::memory_order_acquire) < 2) {
     clock_ns += 200'000'000LL;
     (void)rec->drain_once(CoreTimeNs{clock_ns});
     std::this_thread::yield();
   }
-  producer.join();
+  t1.join();
+  t2.join();
   EXPECT_TRUE(rec->stop());
   EXPECT_EQ(rec->io_error_count(), 0U);
 }
@@ -286,11 +316,14 @@ TEST(M16FlightRecorder, Kill9PreservesPreKillMcap)
     RecorderConfig cfg{};
     cfg.output_dir = dir.path().string();
     cfg.boot_header = valid_boot_header();
+    cfg.tier2_rec_cap = 256U;
+    cfg.tier2_ckpt_cap = 2U;
     if (rec->start(cfg) != ErrorCode::kOk) {
       _exit(2);
     }
     const std::array<std::uint8_t, 16> p{7U, 11U};
-    (void)rec->try_push_record(LogChannel::kT1, CoreTimeNs{2'000'000'000LL}, p.data(), p.size());
+    (void)rec->try_push_record(
+      ProducerLane::kT1, LogChannel::kT1, CoreTimeNs{2'000'000'000LL}, p.data(), p.size());
     (void)rec->drain_once(CoreTimeNs{2'000'000'000LL});
     if (!rec->flush_and_fsync()) {
       _exit(3);
