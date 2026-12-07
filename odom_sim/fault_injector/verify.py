@@ -1,7 +1,8 @@
 """Independent check of an injector log against its schedule (spec row "Bộ tiêm lỗi", N7).
 
 Uses only the log rows and the schedule, never the injector code. The tolerances are the criteria
-of that spec row (not M15 parameters): magnitude within 1 %, timing within 1 cycle. A log must
+of that spec row (not M15 parameters): magnitude within 1 %, timing within 1 cycle, judged on
+the logged samples (an injection that is exactly on time passes for any sample grid). A log must
 cover each fault completely: samples every cycle from one cycle before the fault until one sample
 after it, otherwise the run cannot certify the injection.
 """
@@ -36,7 +37,7 @@ def _check_values(fault: Fault, rows: Sequence[LogRow], cycle_s: float) -> list[
     for row in rows:
         if not _in_band(fault, row.sim_s, cycle_s):
             continue
-        core = fault.start_s + cycle_s - EPS_S <= row.sim_s <= fault.end_s - 2.0 * cycle_s + EPS_S
+        core = fault.start_s + cycle_s - EPS_S <= row.sim_s < fault.end_s - cycle_s - EPS_S
         if (core or _changed(row)) and not _valid(fault, row):
             problems.append(f'{fault.stream}@{row.sim_s}: output {row.value_out} not the scheduled fault')
     return problems
@@ -71,8 +72,9 @@ def verify_injection(log: Sequence[LogRow], schedule: Sequence[Fault], cycle_s: 
     problems = []
     for i, one in enumerate(schedule):
         for two in schedule[i + 1:]:
-            if one.stream == two.stream and one.start_s < two.end_s + 2 * cycle_s and two.start_s < one.end_s + 2 * cycle_s:
-                problems.append(f'{one.stream}: faults closer than two cycles cannot be told apart')
+            gap_s = max(two.start_s - one.end_s, one.start_s - two.end_s)
+            if one.stream == two.stream and gap_s <= 2 * cycle_s + EPS_S:  # bands must not touch
+                problems.append(f'{one.stream}: faults not more than two cycles apart cannot be told apart')
     for fault in schedule:
         rows = sorted((r for r in log if r.stream == fault.stream), key=lambda r: r.sim_s)
         found = _check_coverage(fault, rows, cycle_s)

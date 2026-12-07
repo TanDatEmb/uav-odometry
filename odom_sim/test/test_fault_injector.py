@@ -77,11 +77,46 @@ class InjectorTest(unittest.TestCase):
                 injector.log[injector.log.index(row)] = type(row)(row.stream, 0.49, row.value_in, bad_out)
                 self.assertTrue(verify_injection(injector.log, [JUMP], CYCLE_S))
 
+    def test_unaligned_samples_one_and_a_half_cycles_before_the_end_must_be_faulted(self):
+        injector = FaultInjector([JUMP])
+        for step in range(100):
+            sim_s = round(0.005 + step * CYCLE_S, 9)
+            injector.apply('gnss_n', sim_s, 100.0 + sim_s)
+        row = next(r for r in injector.log if r.sim_s == 0.785)
+        self.assertEqual(verify_injection(injector.log, [JUMP], CYCLE_S), [])
+        injector.log[injector.log.index(row)] = type(row)(row.stream, 0.785, row.value_in, row.value_in)
+        self.assertTrue(verify_injection(injector.log, [JUMP], CYCLE_S))
+
+    def test_sweep_grid_offsets_and_single_sample_removals(self):
+        """On-time injection passes for any sample grid; removing any single core sample fails."""
+        for grid_offset in (0.0, 0.25, 0.5, 0.75):
+            injector = FaultInjector([JUMP])
+            for step in range(100):
+                sim_s = round((step + grid_offset) * CYCLE_S, 9)
+                injector.apply('gnss_n', sim_s, 100.0 + sim_s)
+            with self.subTest(grid_offset=grid_offset):
+                self.assertEqual(verify_injection(injector.log, [JUMP], CYCLE_S), [])
+            core = [i for i, r in enumerate(injector.log)
+                    if JUMP.start_s + CYCLE_S <= r.sim_s < JUMP.end_s - CYCLE_S - 1e-9]
+            self.assertGreater(len(core), 20)
+            for index in core:
+                row = injector.log[index]
+                broken = list(injector.log)
+                broken[index] = type(row)(row.stream, row.sim_s, row.value_in, row.value_in)
+                with self.subTest(grid_offset=grid_offset, removed=row.sim_s):
+                    self.assertTrue(verify_injection(broken, [JUMP], CYCLE_S))
+
+    def test_faults_exactly_two_cycles_apart_are_reported(self):
+        faults = [Fault('gnss_n', 'offset', 0.2, 0.1, 5.0), Fault('gnss_n', 'offset', 0.32, 0.1, 5.0)]
+        injector = FaultInjector(faults)
+        run(injector)
+        self.assertTrue(any('apart' in p for p in verify_injection(injector.log, faults, CYCLE_S)))
+
     def test_faults_too_close_together_are_reported(self):
         faults = [Fault('gnss_n', 'offset', 0.2, 0.1, 5.0), Fault('gnss_n', 'offset', 0.31, 0.1, 5.0)]
         injector = FaultInjector(faults)
         run(injector)
-        self.assertTrue(any('closer' in p for p in verify_injection(injector.log, faults, CYCLE_S)))
+        self.assertTrue(any('apart' in p for p in verify_injection(injector.log, faults, CYCLE_S)))
 
     def test_checker_catches_late_onset_and_early_end(self):
         late = FaultInjector([Fault('gnss_n', 'offset', 0.52, 0.3, 5.0)])
