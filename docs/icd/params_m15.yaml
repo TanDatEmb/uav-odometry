@@ -111,8 +111,8 @@ params:
      note: "Livox /livox/health WARN stale-stream timeout; pending Mid-360S hardware bench"}
   - {name: harness_heartbeat_timeout, value: 1.0, unit: s, status: TREO, section: ADR-0004,
      note: "odom_sim harness marks a run INVALID when a stream sends no heartbeat for this long; 10 LiDAR scan periods, to be set from the measured gz real-time factor"}
-  - {name: px4_hang_timeout, value: 30.0, unit: s, status: TREO, section: ADR-0004,
-     note: "odom_sim harness kills the process group and marks the run INVALID when PX4 does not answer for this long; placeholder until the gz/PX4 start-up time is measured"}
+  - {name: px4_hang_timeout, value: 60.0, unit: s, status: TREO, section: ADR-0004,
+     note: "odom_sim harness kills the process group and marks the run INVALID when PX4 does not answer for this long, counted from process start (boot wait included, host built and run at -j2); to be recalibrated after gz/PX4 start-up is measured"}
   - {name: tau_li_corr_min, value: 0.5, unit: "1", status: TREO, section: N7,
      note: "Diagnostic min cross-correlation peak for timesync_check tau_li"}
   - {name: ext_rot_cond_min, value: 0.05, unit: "1", status: TREO, section: N7,
