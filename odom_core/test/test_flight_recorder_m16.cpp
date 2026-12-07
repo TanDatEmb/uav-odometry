@@ -34,8 +34,8 @@ TEST(M16FlightRecorder, Default30sRetentionAndRamBudget)
   cfg.boot_header = valid_hdr();
   ASSERT_EQ(rec->start(cfg), ErrorCode::kOk);
   EXPECT_EQ(rec->allocated_tier2_ram_bytes(), FlightRecorder::full_tier2_ram_bytes());
-  const double mib = static_cast<double>(rec->allocated_tier2_ram_bytes()) / (1024.0 * 1024.0);
-  EXPECT_LE(mib, uav_odom::params::kTier2RamMax.value);
+  const double mb_si = static_cast<double>(rec->allocated_tier2_ram_bytes()) / 1.0e6;  // M15: MB
+  EXPECT_LE(mb_si, uav_odom::params::kTier2RamMax.value);
 
   const std::array<std::uint8_t, 16> imu{0x11U};
   for (int idx = 0; idx <= 7000; ++idx) {

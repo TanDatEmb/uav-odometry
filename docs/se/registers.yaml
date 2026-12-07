@@ -124,7 +124,7 @@ budgets:
     predicted: "~60 MB"
     measured: 59.80
     uncertainty: "Exact static sizeof in WP-M0-07: 59,804,352 B = 57.03 MiB (59.80 MB SI) = 92,160*592B LogRecord + 7*749,376B T1Checkpoint (incl. PendingScanPrior[8] + 740KB OOSM)"
-    margin_rule: "Stay <= 128.0 MB (M15 DUYET tier2_ram_max); measured 59.80 MB SI (57.03 MiB) gives 68.20 MB (53.3%) headroom"
+    margin_rule: "Stay <= 128.0 MB (M15 DUYET tier2_ram_max); measured 59.80 MB SI (57.03 MiB) gives 68.20 MB (53.3%) headroom. FlightRecorder::start() enforces the cap in SI bytes (128,000,000 B); RamBudgetUsesSiMegabytes rejects 129,565,632 B, which the earlier MiB conversion accepted"
     owner: recorder_lead
     gate: M0_WP07
     status: PASS
@@ -200,6 +200,14 @@ assumptions:
     method: "Gazebo SITL S16 & S21 log verification"
     due_gate: M2
     impact_if_false: "M14 failsafe/recovery state machine breaks on EV return"
+    status: UNVERIFIED
+  - id: ASM-06
+    statement: "T_log calls FlightRecorder::drain_once() often enough that a Tier-2 incident export (max_drain_batch window records per call) finishes before the 30 s incident cooldown ends."
+    basis: "M16 Tier-2 dump [-20 s, +10 s] with 30 s cooldown; WP-M0-07 option B keeps Tier-1 live and leaves unexported ring slots untouched, so records arriving during the export are counted in tier2_gap_count instead of stored"
+    owner: recorder_lead
+    method: "Measure export duration and tier2_gap_count on the odom_ros T_log loop at the real drain rate (S24 log-stress scenario); diagnostic reference: IncidentUnderLoadRotationQuota took 60.1 s at 8 records/call and 10 Hz"
+    due_gate: M2
+    impact_if_false: "A trigger during a long export is ignored while the incident is claimed, and the next incident window starts with a gap of up to the export duration"
     status: UNVERIFIED
 
 risks_and_hazards:

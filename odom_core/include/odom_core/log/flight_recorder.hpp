@@ -95,6 +95,8 @@ public:
   std::uint32_t enforce_quota() noexcept;
   [[nodiscard]] std::uint64_t drop_count() const noexcept { return drop_count_.load(); }
   [[nodiscard]] std::uint64_t io_error_count() const noexcept { return io_error_count_.load(); }
+  // Records kept out of the Tier-2 ring while an incident export still needed those slots.
+  [[nodiscard]] std::uint64_t tier2_gap_count() const noexcept { return tier2_gap_count_.load(); }
   [[nodiscard]] std::uint32_t segment_count() const noexcept { return seg_count_; }
   [[nodiscard]] std::uint32_t incident_count() const noexcept { return inc_count_; }
   [[nodiscard]] bool incident_cap_warn() const noexcept { return inc_cap_warn_; }
@@ -109,22 +111,27 @@ public:
   }
 
 private:
+  bool open_writer(
+    McapWriter & writer, const std::string & path, const IncidentMeta * inc) noexcept;
   bool open_new_segment(std::int64_t t_ns) noexcept;
   bool emit_seg(std::uint16_t ch, std::int64_t t_ns, const void * ptr, std::size_t len) noexcept;
   std::size_t drain_lane(std::size_t lane, std::size_t max_batch) noexcept;
-  std::size_t drain_step(types::CoreTimeNs now_ns, std::size_t max_batch) noexcept;
-  bool step_incident(std::size_t max_batch) noexcept;
+  std::size_t drain_step(types::CoreTimeNs now_ns) noexcept;
+  [[nodiscard]] std::size_t ring_room(
+    std::uint64_t total, std::uint64_t cursor, std::size_t cap) const noexcept;
+  void begin_incident(std::int64_t now_ns) noexcept;
+  bool step_incident(std::int64_t now_ns) noexcept;
 
   std::atomic<bool> active_{false}, has_inc_{false}, inc_pending_{false}, inc_claimed_{false};
   std::atomic<std::int64_t> last_inc_ns_{0}, inc_trigger_ns_{0};
   std::atomic<std::uint16_t> inc_reason_{0U};
-  std::atomic<std::uint64_t> drop_count_{0U}, io_error_count_{0U};
+  std::atomic<std::uint64_t> drop_count_{0U}, io_error_count_{0U}, tier2_gap_count_{0U};
   RecorderConfig cfg_{};
-  McapWriter writer_{}, iw_{};
+  McapWriter writer_{}, inc_writer_{};
   bool seg_has_time_{false}, inc_cap_warn_{false}, inc_ok_{true};
   std::uint32_t seg_count_{0U}, inc_count_{0U}, next_seg_idx_{0U}, next_inc_idx_{0U}, msg_seq_{0U},
-    inc_seq_{0U};
-  std::int64_t seg_start_ns_{0}, last_fsync_ns_{0}, inc_t0_{0}, inc_t1_{0};
+    inc_seq_{0U}, first_lane_{0U};
+  std::int64_t seg_start_ns_{0}, last_fsync_ns_{0}, inc_fsync_ns_{0}, inc_t0_{0}, inc_t1_{0};
   std::array<std::int64_t, kProducerCount> last_rec_ns_{};
   std::array<types::SpscQueue<LogRecord, kLogQueueCap>, kProducerCount> queues_{};
   std::unique_ptr<types::SpscQueue<T1Checkpoint, kCkptQueueCap>> ckpt_queue_{};

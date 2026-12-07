@@ -58,7 +58,12 @@ if(ODOM_BUILD_TESTS)
   target_compile_options(odom_core_alloc_trap_tests PRIVATE -Wall -Wextra -Werror)
   target_link_libraries(odom_core_alloc_trap_tests PRIVATE odom_core GTest::gtest_main)
   include(GoogleTest)
+  # Fault-injection binary: interposes readdir()/fsync(), so it stays apart from odom_core_tests.
+  add_executable(odom_core_fault_tests test/test_flight_recorder_faults.cpp)
+  target_compile_options(odom_core_fault_tests PRIVATE -Wall -Wextra -Werror)
+  target_link_libraries(odom_core_fault_tests PRIVATE odom_core GTest::gtest_main ${CMAKE_DL_LIBS})
   gtest_discover_tests(odom_core_tests)
+  gtest_discover_tests(odom_core_fault_tests)
   gtest_discover_tests(odom_core_alloc_trap_tests)
 endif()
 
