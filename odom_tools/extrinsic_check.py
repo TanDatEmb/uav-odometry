@@ -65,6 +65,9 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--input', required=True, type=pathlib.Path)
     doc = json.loads(ap.parse_args(argv).input.read_text())
+    if not isinstance(doc, dict) or not doc or (set(doc) - {'rotation', 'lever_arm'}):
+        print(json.dumps({'error': 'Expected non-empty JSON object with rotation and/or lever_arm keys'}))
+        return 1
     out = {}
     if 'rotation' in doc:
         r = doc['rotation']

@@ -1,13 +1,12 @@
 """Golden and must-fail tests for odom_tools.timesync_check (N7, M13, M15)."""
-import unittest
-
+import pathlib, tempfile, unittest
 import numpy as np
-
 from odom_tools.timesync_check import (
     check_ptp_offsets,
     check_tau_li,
     check_timesync_offsets,
     estimate_tau_li_s,
+    main,
 )
 
 
@@ -87,6 +86,13 @@ class TimesyncCheckTest(unittest.TestCase):
         self.assertFalse(low_c['corr_sufficient'])
         self.assertEqual(low_c['corr_maturity'], 'TREO')
         self.assertTrue(low_c['diagnostic_only'])
+
+    def test_cli_rejects_empty_unknown_or_unpaired_input(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for payload in ('{}', '{"unknown": [0.1]}', '{"scan": {"t": [0,1,2,3,4], "omega": [0,0,0,0,0]}}'):
+                p = pathlib.Path(tmp) / 'bad.json'
+                p.write_text(payload)
+                self.assertEqual(main(['--input', str(p)]), 1)
 
 
 if __name__ == '__main__':

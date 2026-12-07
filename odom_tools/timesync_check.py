@@ -105,6 +105,10 @@ def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--input', required=True, type=pathlib.Path)
     doc = json.loads(ap.parse_args(argv).input.read_text())
+    allowed = {'ptp_offsets_ms', 'timesync_offsets_ms', 'scan', 'gyro'}
+    if not isinstance(doc, dict) or not doc or (set(doc) - allowed) or (('scan' in doc) != ('gyro' in doc)):
+        print(json.dumps({'error': 'Expected non-empty known keys with paired scan and gyro'}))
+        return 1
     out = {}
     if 'ptp_offsets_ms' in doc:
         out['ptp'] = check_ptp_offsets(doc['ptp_offsets_ms'])

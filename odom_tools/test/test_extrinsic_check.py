@@ -1,10 +1,8 @@
 """Golden and must-fail tests for odom_tools.extrinsic_check (N7)."""
-import unittest
-
+import pathlib, tempfile, unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
-
-from odom_tools.extrinsic_check import check_lever_arm, check_rotation_extrinsic
+from odom_tools.extrinsic_check import check_lever_arm, check_rotation_extrinsic, main
 
 
 class ExtrinsicCheckTest(unittest.TestCase):
@@ -68,6 +66,13 @@ class ExtrinsicCheckTest(unittest.TestCase):
         res_unobs = check_lever_arm(rots_const, p_body, p_sensor_const, l_true, max_err_m=0.01)
         self.assertFalse(res_unobs['passed'])
         self.assertEqual(res_unobs['reason'], 'UNOBSERVABLE_LEVER_ARM')
+
+    def test_cli_rejects_empty_or_unknown_keys(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            for payload in ('{}', '{"rotations": {}}'):
+                p = pathlib.Path(tmp) / 'bad.json'
+                p.write_text(payload)
+                self.assertEqual(main(['--input', str(p)]), 1)
 
 
 if __name__ == '__main__':

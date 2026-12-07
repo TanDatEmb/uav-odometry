@@ -61,20 +61,22 @@ def umeyama_se3(est_pos: np.ndarray, ref_pos: np.ndarray) -> tuple[np.ndarray, n
     return r_mat, mu_r - (r_mat @ mu_e)
 
 
-def _estimate_time_shift_s(t: np.ndarray, p_ref: np.ndarray, p_est: np.ndarray) -> float | None:
-    """Estimate additive shift tau (t_ref = t_est + tau); None if either trajectory lacks speed variation."""
-    if len(t) < 10 or (t[-1] - t[0]) <= 0.2:
+def _estimate_time_shift_s(
+    t_ref: np.ndarray, p_ref: np.ndarray, t_est: np.ndarray, p_est: np.ndarray
+) -> float | None:
+    """Estimate additive shift tau (t_ref = t_est + tau) preserving both timestamp axes."""
+    if len(t_ref) < 10 or len(t_est) < 10:
         return None
-    dt_r = np.diff(t)
-    v_ref = np.linalg.norm(np.diff(p_ref, axis=0), axis=1) / dt_r
-    v_est = np.linalg.norm(np.diff(p_est, axis=0), axis=1) / dt_r
+    v_ref = np.linalg.norm(np.diff(p_ref, axis=0), axis=1) / np.diff(t_ref)
+    v_est = np.linalg.norm(np.diff(p_est, axis=0), axis=1) / np.diff(t_est)
     if np.std(v_ref) < 1.0e-6 or np.std(v_est) < 1.0e-6:
         return None
-    t_mid = 0.5 * (t[:-1] + t[1:])
-    grid = np.arange(t_mid[0] + 0.1, t_mid[-1] - 0.1, 0.001)
-    if len(grid) < 20:
+    t_mr, t_me = 0.5 * (t_ref[:-1] + t_ref[1:]), 0.5 * (t_est[:-1] + t_est[1:])
+    t0, t1 = max(float(t_mr[0]), float(t_me[0]) + 0.1), min(float(t_mr[-1]), float(t_me[-1]) - 0.1)
+    if t1 - t0 < 0.02:
         return None
-    vr = np.interp(grid, t_mid, v_ref)
+    grid = np.arange(t0, t1, 0.001)
+    vr = np.interp(grid, t_mr, v_ref)
     vr = vr - np.mean(vr)
     std_r = float(np.std(vr))
     if std_r < 1.0e-6:
@@ -82,12 +84,20 @@ def _estimate_time_shift_s(t: np.ndarray, p_ref: np.ndarray, p_est: np.ndarray) 
     lags = np.arange(-0.1, 0.1005, 0.001)
     scores = np.full(len(lags), np.nan, dtype=float)
     for idx, lag in enumerate(lags):
-        ve = np.interp(grid - lag, t_mid, v_est)
+        ve = np.interp(grid - lag, t_me, v_est)
         ve = ve - np.mean(ve)
         std_e = float(np.std(ve))
         if std_e >= 1.0e-6:
             scores[idx] = float(np.dot(vr, ve) / (float(len(grid)) * std_r * std_e))
-    return None if not np.any(np.isfinite(scores)) else float(lags[int(np.nanargmax(scores))])
+    if not np.any(np.isfinite(scores)):
+        return None
+    k = int(np.nanargmax(scores))
+    tau = float(lags[k])
+    if 0 < k < len(lags) - 1 and np.all(np.isfinite(scores[k - 1:k + 2])):
+        denom = scores[k - 1] - (2.0 * scores[k]) + scores[k + 1]
+        if denom < -1.0e-12:
+            tau += 0.5 * (scores[k - 1] - scores[k + 1]) / denom * 0.001
+    return tau
 
 
 def evaluate_trajectory(
@@ -99,7 +109,7 @@ def evaluate_trajectory(
     ir, ie = associate_timestamps(t_ref, t_est, max_diff_s=max_diff_s)
     if delta_steps < 1 or len(ir) <= delta_steps:
         raise ValueError(f'Need matched_count > delta_steps ({len(ir)} <= {delta_steps})')
-    tm, pr, pe = t_ref[ir], pos_ref[ir], pos_est[ie]
+    tm_r, tm_e, pr, pe = t_ref[ir], t_est[ie], pos_ref[ir], pos_est[ie]
     rot_r, rot_e = Rotation.from_quat(q_ref[ir]), Rotation.from_quat(q_est[ie])
     if align:
         r_al, t_al = umeyama_se3(pe, pr)
@@ -119,7 +129,7 @@ def evaluate_trajectory(
         'ate_rot_max_deg': float(np.max(r_err_deg)), 'rpe_trans_rmse_m': float(np.sqrt(np.mean(rpe_t ** 2))),
         'rpe_rot_rmse_deg': float(np.sqrt(np.mean(rpe_r_deg ** 2))), 'path_length_m': path_len,
         'end_err_m': end_err, 'drift_pct': float(100.0 * end_err / path_len) if path_len > 1.0e-9 else float('inf'),
-        'time_offset_est_s': _estimate_time_shift_s(tm, pr, pe),
+        'time_offset_est_s': _estimate_time_shift_s(tm_r, pr, tm_e, pe),
     }
 
 

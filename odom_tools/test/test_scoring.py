@@ -146,6 +146,11 @@ class ScoringTest(unittest.TestCase):
         self.assertGreater(m_frozen['ate_trans_rmse_m'], 1.0)
         self.assertIsNone(m_frozen['time_offset_est_s'])
 
+        # Codex P2 regression 3: sub-tolerance clock offset (t_est = t_ref + 5 ms) preserved.
+        m_clk = evaluate_trajectory(t, p_ref, r_ref.as_quat(), t + 0.005, p_ref, r_ref.as_quat(), align=False)
+        self.assertIsNotNone(m_clk['time_offset_est_s'])
+        self.assertAlmostEqual(m_clk['time_offset_est_s'], -0.005, delta=0.001)
+
 
 if __name__ == '__main__':
     unittest.main()
