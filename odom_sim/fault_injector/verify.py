@@ -17,15 +17,28 @@ def _changed(row: LogRow) -> bool:
     return row.value_out is None or row.value_out != row.value_in
 
 
-def _check_values(fault: Fault, active: Sequence[LogRow]) -> list[str]:
+def _valid(fault: Fault, row: LogRow) -> bool:
+    if fault.kind == 'dropout':
+        return row.value_out is None
+    if row.value_out is None:
+        return False
+    return abs(row.value_out - row.value_in - fault.magnitude) <= MAGNITUDE_REL_TOL * abs(fault.magnitude)
+
+
+def _in_band(fault: Fault, sim_s: float, cycle_s: float) -> bool:
+    return fault.start_s - cycle_s - EPS_S <= sim_s <= fault.end_s + cycle_s + EPS_S
+
+
+def _check_values(fault: Fault, rows: Sequence[LogRow], cycle_s: float) -> list[str]:
+    """Core samples must be faulted; samples in the one-cycle bands at either edge may be clean or
+    faulted (timing tolerance), but if changed they must carry the scheduled kind and magnitude."""
     problems = []
-    for row in active:
-        if fault.kind == 'dropout' and row.value_out is not None:
-            problems.append(f'{fault.stream}@{row.sim_s}: sample not removed')
-        elif fault.kind == 'offset':
-            got = None if row.value_out is None else row.value_out - row.value_in
-            if got is None or not abs(got - fault.magnitude) <= MAGNITUDE_REL_TOL * abs(fault.magnitude):
-                problems.append(f'{fault.stream}@{row.sim_s}: offset {got} want {fault.magnitude}')
+    for row in rows:
+        if not _in_band(fault, row.sim_s, cycle_s):
+            continue
+        core = fault.start_s + cycle_s - EPS_S <= row.sim_s <= fault.end_s - 2.0 * cycle_s + EPS_S
+        if (core or _changed(row)) and not _valid(fault, row):
+            problems.append(f'{fault.stream}@{row.sim_s}: output {row.value_out} not the scheduled fault')
     return problems
 
 
@@ -56,12 +69,16 @@ def _check_timing(fault: Fault, rows: Sequence[LogRow], cycle_s: float) -> list[
 
 def verify_injection(log: Sequence[LogRow], schedule: Sequence[Fault], cycle_s: float) -> list[str]:
     problems = []
+    for i, one in enumerate(schedule):
+        for two in schedule[i + 1:]:
+            if one.stream == two.stream and one.start_s < two.end_s + 2 * cycle_s and two.start_s < one.end_s + 2 * cycle_s:
+                problems.append(f'{one.stream}: faults closer than two cycles cannot be told apart')
     for fault in schedule:
         rows = sorted((r for r in log if r.stream == fault.stream), key=lambda r: r.sim_s)
         found = _check_coverage(fault, rows, cycle_s)
         problems += found
         if not found:
-            problems += _check_values(fault, [r for r in rows if fault.active_at(r.sim_s)])
+            problems += _check_values(fault, rows, cycle_s)
             problems += _check_timing(fault, rows, cycle_s)
     for row in log:  # every changed row, on any stream, must be explained by a scheduled fault
         allowed = any(

@@ -55,12 +55,33 @@ class InjectorTest(unittest.TestCase):
         injector = WallClockInjector([JUMP])
         run(injector, stall_s=0.015)
         problems = verify_injection(injector.log, injector.schedule, CYCLE_S)
-        self.assertTrue(any('onset' in p or 'offset' in p for p in problems), problems)
+        self.assertTrue(any('no scheduled fault' in p for p in problems), problems)  # fires 17 cycles early
 
     def test_checker_catches_wrong_magnitude(self):
         injector = FaultInjector([Fault('gnss_n', 'offset', 0.5, 0.3, magnitude=5.06)])
         run(injector)  # injected 5.06 where 5.0 was scheduled: 1.2 % off
         self.assertTrue(verify_injection(injector.log, [JUMP], CYCLE_S))
+
+    def test_one_cycle_timing_error_is_allowed_but_wrong_values_in_the_margin_are_not(self):
+        shifted = FaultInjector([Fault('gnss_n', 'offset', 0.51, 0.3, 5.0)])
+        run(shifted)  # one cycle late, the allowed limit
+        self.assertEqual(verify_injection(shifted.log, [JUMP], CYCLE_S), [])
+        early = FaultInjector([Fault('gnss_n', 'offset', 0.49, 0.3, 5.0)])
+        run(early)  # one cycle early, also allowed
+        self.assertEqual(verify_injection(early.log, [JUMP], CYCLE_S), [])
+        for bad_out in (float('nan'), 999.0, None):
+            with self.subTest(margin_output=bad_out):
+                injector = FaultInjector([JUMP])
+                run(injector)
+                row = next(r for r in injector.log if r.sim_s == 0.49)
+                injector.log[injector.log.index(row)] = type(row)(row.stream, 0.49, row.value_in, bad_out)
+                self.assertTrue(verify_injection(injector.log, [JUMP], CYCLE_S))
+
+    def test_faults_too_close_together_are_reported(self):
+        faults = [Fault('gnss_n', 'offset', 0.2, 0.1, 5.0), Fault('gnss_n', 'offset', 0.31, 0.1, 5.0)]
+        injector = FaultInjector(faults)
+        run(injector)
+        self.assertTrue(any('closer' in p for p in verify_injection(injector.log, faults, CYCLE_S)))
 
     def test_checker_catches_late_onset_and_early_end(self):
         late = FaultInjector([Fault('gnss_n', 'offset', 0.52, 0.3, 5.0)])
