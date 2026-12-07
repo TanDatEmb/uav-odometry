@@ -296,9 +296,48 @@ TEST(M16FlightRecorder, BoundedDrainDoesNotStarveFsync)
   }
   rec->request_incident(8U, CoreTimeNs{50'000'000LL});
   EXPECT_EQ(rec->drain_once(CoreTimeNs{10'500'000'000LL}), 8U);
+  EXPECT_EQ(rec->incident_count(), 0U);
+  for (int step = 0; step < 4; ++step) {
+    EXPECT_EQ(rec->drain_once(CoreTimeNs{10'600'000'000LL + (step * 100'000'000LL)}), 8U);
+  }
   EXPECT_EQ(rec->incident_count(), 1U);
   EXPECT_EQ(rec->io_error_count(), 0U);
   EXPECT_TRUE(rec->stop());
+  EXPECT_EQ(read_mcap_msgs(dir.path() / "incidents" / "inc_0000.mcap").size(), 40U);
+}
+
+TEST(M16FlightRecorder, RetriesIncidentDumpAfterFailure)
+{
+  TmpDir dir("retry_inc");
+  auto rec = std::make_unique<FlightRecorder>();
+  RecorderConfig cfg{};
+  cfg.output_dir = dir.path().string();
+  cfg.boot_header = valid_hdr();
+  cfg.tier2_rec_cap = 64U;
+  cfg.tier2_ckpt_cap = 2U;
+  ASSERT_EQ(rec->start(cfg), ErrorCode::kOk);
+
+  const std::array<std::uint8_t, 8> p{5U};
+  for (int idx = 1; idx <= 4; ++idx) {
+    ASSERT_EQ(
+      rec->try_push_record(
+        ProducerLane::kT2, LogChannel::kTier2Imu,
+        CoreTimeNs{static_cast<std::int64_t>(idx) * 500'000'000LL}, p.data(), p.size()),
+      ErrorCode::kOk);
+  }
+  rec->request_incident(9U, CoreTimeNs{2'000'000'000LL});
+  const auto inc_path = dir.path() / "incidents" / "inc_0000.mcap";
+  std::filesystem::create_directory(inc_path);
+  EXPECT_EQ(rec->drain_once(CoreTimeNs{15'000'000'000LL}), 4U);
+  EXPECT_EQ(rec->io_error_count(), 1U);
+  EXPECT_EQ(rec->incident_count(), 0U);
+
+  std::filesystem::remove(inc_path);
+  EXPECT_EQ(rec->drain_once(CoreTimeNs{15'100'000'000LL}), 0U);
+  EXPECT_EQ(rec->incident_count(), 1U);
+  EXPECT_TRUE(std::filesystem::is_regular_file(inc_path));
+  EXPECT_EQ(read_mcap_msgs(inc_path).size(), 4U);
+  EXPECT_FALSE(rec->stop());
 }
 
 TEST(M16FlightRecorder, RetriesOpenAfterFailedRotation)

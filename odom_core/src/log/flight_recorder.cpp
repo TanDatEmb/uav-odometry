@@ -184,8 +184,6 @@ bool FlightRecorder::stop() noexcept
   }
   bool ok = !inc_pending_.load(std::memory_order_acquire) ||
             dump_incident(CoreTimeNs{inc_trigger_ns_.load(std::memory_order_relaxed)});
-  inc_pending_.store(false, std::memory_order_release);
-  inc_claimed_.store(false, std::memory_order_release);
   ok = chk_io(io_error_count_, writer_.close()) && ok;
   return ok && (io_error_count_.load(std::memory_order_relaxed) == 0U);
 }
@@ -294,12 +292,11 @@ std::size_t FlightRecorder::drain_step(CoreTimeNs now_ns, std::size_t max_batch)
     last_fsync_ns_ = now_ns;
   }
   if (
+    queues_[0].empty() && queues_[1].empty() && (ckpt_queue_ == nullptr || ckpt_queue_->empty()) &&
     inc_pending_.load(std::memory_order_acquire) &&
     now_ns.ns() >= (inc_trigger_ns_.load(std::memory_order_relaxed) +
                     sec_to_ns(params::kTier2WindowAfter.value))) {
     (void)dump_incident(CoreTimeNs{inc_trigger_ns_.load(std::memory_order_relaxed)});
-    inc_pending_.store(false, std::memory_order_release);
-    inc_claimed_.store(false, std::memory_order_release);
   }
   return count;
 }
@@ -339,6 +336,8 @@ bool FlightRecorder::dump_incident(CoreTimeNs trig_ns) noexcept
   }
   last_inc_ns_.store(trig_ns.ns(), std::memory_order_release);
   has_inc_.store(true, std::memory_order_release);
+  inc_pending_.store(false, std::memory_order_release);
+  inc_claimed_.store(false, std::memory_order_release);
   ++inc_count_;
   ++next_inc_idx_;
   return true;
