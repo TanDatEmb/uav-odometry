@@ -122,12 +122,12 @@ budgets:
     unit: MB
     allocated: "30 s window * ~1.6 MB/s = ~50 MB (M15 DUYET tier2_ram_max)"
     predicted: "~50 MB"
-    measured: null
-    uncertainty: "Verify exact sizeof in WP-M0-07"
-    margin_rule: "Stay <= 128.0 MB (M15 DUYET tier2_ram_max; baseline estimate 50 MB); formal headroom target TBD in WP-M0-07"
+    measured: 51.31
+    uncertainty: "Exact static sizeof in WP-M0-07: 53,799,176 B = 51.31 MiB (53.80 MB SI) = 6M*8B pts + 6k*96B Imu + 7*(6168B T1Ckpt + 740KB OOSM)"
+    margin_rule: "Stay <= 128.0 MB (M15 DUYET tier2_ram_max); measured 51.31 MiB (53.80 MB SI) gives 76.69 MiB (59.9%) headroom"
     owner: recorder_lead
     gate: M0_WP07
-    status: TRACKED
+    status: PASS
   - id: BDG-06
     category: memory
     name: "Mid-360S ScanFrameBuilder per-scan point cap"

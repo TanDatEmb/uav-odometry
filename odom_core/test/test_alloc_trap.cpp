@@ -6,9 +6,11 @@
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
+#include <filesystem>
 #include <new>
 
 #include "odom_core/health/perf_counter.hpp"
+#include "odom_core/log/flight_recorder.hpp"
 #include "odom_core/map/oct_vox_map.hpp"
 #include "odom_core/types/frames.hpp"
 #include "odom_core/types/icd_structs.hpp"
@@ -183,6 +185,48 @@ TEST(AllocTrap, OctVoxMapHotPathZeroAllocations)
   }
   map.clear();
   EXPECT_EQ(trap.allocations(), 0U);
+}
+
+TEST(AllocTrap, FlightRecorderHotZeroAllocs)
+{
+  const auto dir = std::filesystem::temp_directory_path() / "wp07_alloc_trap";
+  std::filesystem::remove_all(dir);
+  uav_odom::log::FlightRecorder rec;
+  uav_odom::log::RecorderConfig cfg{};
+  cfg.output_dir = dir.string();
+  cfg.boot_header.git_commit = "abc";
+  cfg.boot_header.build_flags = "-O2";
+  cfg.boot_header.cpu_arch = "x86_64";
+  cfg.boot_header.airframe_id = "quad";
+  cfg.boot_header.lidar_serial = "MID360S_1";
+  cfg.boot_header.body_mask_sha256 = "aa";
+  cfg.boot_header.extrinsics_sha256 = "bb";
+  cfg.boot_header.m15_config_sha256 = "cc";
+  cfg.boot_header.px4_config_sha256 = "dd";
+  cfg.boot_header.origin_gamma_mps2 = 9.81;
+  ASSERT_EQ(rec.start(cfg), ErrorCode::kOk);
+
+  const std::array<std::uint8_t, 32> payload{};
+  uav_odom::log::T1Checkpoint cp{};
+  const AllocTrapScope trap;
+  for (int idx = 0; idx < 64; ++idx) {
+    const CoreTimeNs t_ns{static_cast<std::int64_t>(idx + 1) * 10'000'000LL};
+    EXPECT_EQ(
+      rec.try_push_record(uav_odom::log::LogChannel::kT1, t_ns, payload.data(), payload.size()),
+      ErrorCode::kOk);
+    if ((idx % 16) == 0) {
+      cp.t_ns = t_ns;
+      EXPECT_EQ(rec.try_push_checkpoint(cp), ErrorCode::kOk);
+    }
+    if (idx == 32) {
+      rec.request_incident(2U, t_ns);
+    }
+    (void)rec.drop_count();
+    (void)rec.io_error_count();
+  }
+  EXPECT_EQ(trap.allocations(), 0U);
+  EXPECT_TRUE(rec.stop());
+  std::filesystem::remove_all(dir);
 }
 
 }  // namespace
