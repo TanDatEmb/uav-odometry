@@ -8,7 +8,7 @@ from unittest import mock
 import yaml
 
 from odom_sim.harness import self_check
-from odom_sim.harness.harness import Harness, HarnessRefused, batch_verdict
+from odom_sim.harness.harness import Harness, HarnessRefused, batch_verdict, write_json
 from odom_sim.harness.prechecks import param_readback_check, stale_process_check
 from odom_sim.harness.run_lock import RunLock, RunLockBusy
 
@@ -153,6 +153,69 @@ class HarnessTest(unittest.TestCase):
         Harness(self.root).start('abc', 1, 0.0)
         saved = json.loads((old / 'run.json').read_text())
         self.assertEqual((saved['state'], saved['verdict']), ('INVALID', 'INVALID'))
+
+    def test_failed_unlock_write_leaves_invalid_verdict_in_record(self):
+        def no_unlock(path, obj):
+            if obj['state'] == 'UNLOCKED':
+                raise OSError(5, 'EIO')
+            write_json(path, obj)
+
+        harness = Harness(self.root, writer=no_unlock)
+        run_dir = harness.start('abc', 1, 0.0)
+        self.assertEqual(harness.finish(True), 'INVALID')
+        saved = json.loads((run_dir / 'run.json').read_text())
+        self.assertEqual((saved['state'], saved['verdict']), ('INVALID', 'INVALID'))
+
+    def test_malformed_record_refuses_start_and_releases_lock(self):
+        bad = self.root / 'runs' / 'old'
+        bad.mkdir(parents=True)
+        (bad / 'run.json').write_text('{')
+        with self.assertRaises(HarnessRefused):
+            Harness(self.root).start('abc', 1, 0.0)
+        (bad / 'run.json').write_text(json.dumps({'state': 'UNLOCKED'}))
+        Harness(self.root).start('abc', 2, 0.0)  # repaired record, lock was released
+
+    def test_raising_precheck_refuses_and_releases_lock(self):
+        def broken():
+            raise RuntimeError('probe crashed')
+
+        with self.assertRaises(HarnessRefused):
+            Harness(self.root, prechecks=[broken]).start('abc', 1, 0.0)
+        Harness(self.root).start('abc', 2, 0.0)
+
+    def test_finish_without_a_running_run_is_invalid(self):
+        self.assertEqual(Harness(self.root).finish(True), 'INVALID')
+
+    def test_writer_failing_at_every_step_never_leaves_a_contradiction(self):
+        """Sweep the failure point: each nth write fails; invariants must hold for every n."""
+        for nth in range(10):
+            with self.subTest(failing_write=nth):
+                root = pathlib.Path(tempfile.mkdtemp(prefix='odom_sim_sweep_'))
+                calls = []
+
+                def flaky(path, obj, nth=nth, calls=calls):
+                    calls.append(1)
+                    if len(calls) - 1 == nth:
+                        raise OSError(5, 'EIO')
+                    write_json(path, obj)
+
+                harness = Harness(root, writer=flaky)
+                try:
+                    harness.start('abc', 1, 0.0)
+                    outcome = harness.finish(True)
+                except HarnessRefused:
+                    outcome = 'REFUSED'
+                if nth >= len(calls):
+                    self.assertEqual(outcome, 'PASS_DIAGNOSTIC')  # the fault never fired
+                else:
+                    self.assertIn(outcome, ('INVALID', 'REFUSED'))
+                Harness(root).start('abc', 2, 0.0)  # lock free and recovery succeeds
+                for run_file in (root / 'runs').glob('*/run.json'):
+                    rec = json.loads(run_file.read_text())
+                    if run_file.parent != max((root / 'runs').iterdir(), key=lambda d: d.name):
+                        self.assertIn(rec['state'], ('UNLOCKED', 'INVALID'))
+                        if rec['state'] == 'INVALID':
+                            self.assertNotIn(rec.get('verdict', 'INVALID'), ('PASS', 'PASS_DIAGNOSTIC'))
 
     def test_reused_instance_does_not_carry_stream_times(self):
         harness = Harness(self.root)

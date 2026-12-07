@@ -101,12 +101,13 @@ class Harness:
             for check in self._prechecks:
                 error = check()
                 if error:
-                    self.invalidate(f'precheck: {error}')
                     raise HarnessRefused(error)
             self._px4_last_s = wall_s
             self._goto('RUNNING')
-        except OSError as err:
+        except Exception as err:  # any startup fault: release the lock, never run on bad state
             self.invalidate(f'start failed: {err}')
+            if isinstance(err, HarnessRefused):
+                raise
             raise HarnessRefused(str(err)) from err
         return self.run_dir
 
@@ -136,6 +137,8 @@ class Harness:
         if self.state == 'INVALID':
             return
         self.state, self.reason = 'INVALID', reason
+        if 'verdict' in self._meta:
+            self._meta['verdict'] = 'INVALID'  # record and returned verdict must agree
         try:
             self._save()
         except OSError:
@@ -150,7 +153,8 @@ class Harness:
 
     def finish(self, passed: bool) -> str:
         """Return PASS, FAIL (with _DIAGNOSTIC while a threshold is TREO) or INVALID. Any write error or earlier fault gives INVALID."""
-        if self.state == 'INVALID':
+        if self.state != 'RUNNING':
+            self.invalidate(f'finish called in state {self.state}')
             return 'INVALID'
         verdict = ('PASS' if passed else 'FAIL') + ('_DIAGNOSTIC' if self.diagnostic else '')
         try:
