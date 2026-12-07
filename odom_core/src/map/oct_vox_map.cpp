@@ -313,7 +313,7 @@ types::Result<KnnResult> OctVoxMap::query_knn(
   if (!is_finite_vec(query_o) || !std::isfinite(max_dist_m)) {
     return types::Result<KnnResult>::err(types::ErrorCode::kNotFinite);
   }
-  if (k == 0U || k > kMaxKnn || max_dist_m <= 0.0) {
+  if (k == 0U || k > kMaxKnn || max_dist_m <= 0.0 || max_dist_m > cfg_.voxel_size_m) {
     return types::Result<KnnResult>::err(types::ErrorCode::kOutOfRange);
   }
   KnnCtx ctx{};

@@ -380,4 +380,17 @@ TEST(F10OctVoxMap, ReportsPoolAndSnapshotBytes)
   EXPECT_EQ(cleared.pool_bytes, empty_stats.pool_bytes);
 }
 
+TEST(L5OctVoxMap, RejectsRadiusExceedingVoxelSize)
+{
+  OctVoxMap map;
+  OctVoxConfig cfg{uav_odom::params::kSVox.max_val, 16U, 1U, 0.0, 0.0};
+  ASSERT_EQ(map.init(cfg), ErrorCode::kOk);
+  const Vec3<FrameO> q{{0.49, 0.1, 0.1}};
+  ASSERT_EQ(map.add_point(Vec3<FrameO>{{1.01, 0.1, 0.1}}, q), ErrorCode::kOk);
+  EXPECT_EQ(map.query_knn(q, 1U, cfg.voxel_size_m + 0.1).error(), ErrorCode::kOutOfRange);
+  const auto ok_res = map.query_knn(q, 1U, cfg.voxel_size_m);
+  ASSERT_TRUE(ok_res.is_ok());
+  EXPECT_EQ(ok_res.value().count, 0U);
+}
+
 }  // namespace
