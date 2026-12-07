@@ -23,6 +23,8 @@ class ExtrinsicCheckTest(unittest.TestCase):
         res_ok = check_rotation_extrinsic(omega_lidar, omega_imu, r_true, max_err_deg=0.5)
         self.assertTrue(res_ok['passed'], res_ok)
         self.assertLess(res_ok['rot_err_deg'], 0.01)
+        self.assertEqual(res_ok['obs_maturity'], 'TREO')
+        self.assertTrue(res_ok['obs_diagnostic_only'])
 
         # Must-fail 1: injected 3.0 deg nominal extrinsic misalignment (> 0.5 deg threshold).
         r_fault = (Rotation.from_euler('z', 3.0, degrees=True) * Rotation.from_matrix(r_true)).as_matrix()
@@ -36,6 +38,11 @@ class ExtrinsicCheckTest(unittest.TestCase):
         res_unobs = check_rotation_extrinsic(omega_1axis, omega_1axis @ r_true.T, r_true, max_err_deg=0.5)
         self.assertFalse(res_unobs['passed'])
         self.assertEqual(res_unobs['reason'], 'UNOBSERVABLE_ROTATION')
+
+        # Must-fail 3 (Codex P2): excited LiDAR + frozen zero IMU + identity nominal must fail closed.
+        res_frozen_imu = check_rotation_extrinsic(omega_lidar, np.zeros_like(omega_imu), np.eye(3), max_err_deg=0.5)
+        self.assertFalse(res_frozen_imu['passed'])
+        self.assertEqual(res_frozen_imu['reason'], 'UNOBSERVABLE_ROTATION')
 
     def test_golden_and_must_fail_lever_arm(self):
         n = 24

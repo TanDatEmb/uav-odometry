@@ -7,6 +7,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from odom_tools.scoring import (
+    associate_timestamps,
     compute_nees,
     crosscheck_evo,
     evaluate_trajectory,
@@ -129,6 +130,21 @@ class ScoringTest(unittest.TestCase):
             bad_tum.write_text('1.0 0 0 0 0 0 0 1\n0.9 1 0 0 0 0 0 1\n')
             with self.assertRaises(ValueError):
                 load_tum(bad_tum)
+
+    def test_bounded_memory_60k_assoc_and_frozen_est(self):
+        # Codex P2 regression 1: 60,000 poses (20 min @ 50 Hz) must associate in bounded memory.
+        t60k = np.arange(60000, dtype=float) * 0.02
+        ir, ie = associate_timestamps(t60k, t60k + 0.002, max_diff_s=0.01)
+        self.assertEqual(len(ir), 60000)
+        self.assertTrue(np.array_equal(ir, ie))
+
+        # Codex P2 regression 2: frozen constant estimate must not raise All-NaN slice.
+        t, p_ref, r_ref = _make_figure8(n=120, dt=0.05)
+        p_frozen = np.broadcast_to(np.array([1.0, 2.0, 3.0]), p_ref.shape).copy()
+        r_frozen = Rotation.identity(len(t))
+        m_frozen = evaluate_trajectory(t, p_ref, r_ref.as_quat(), t, p_frozen, r_frozen.as_quat(), align=False)
+        self.assertGreater(m_frozen['ate_trans_rmse_m'], 1.0)
+        self.assertIsNone(m_frozen['time_offset_est_s'])
 
 
 if __name__ == '__main__':

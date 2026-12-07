@@ -73,6 +73,21 @@ class TimesyncCheckTest(unittest.TestCase):
         self.assertFalse(unobs['ok'])
         self.assertEqual(unobs['reason'], 'UNOBSERVABLE_SIGNAL')
 
+        # Must-fail (Codex P2): linear ramp omega(t) = 1 + t yields flat correlation -> ambiguous.
+        ramp_res = estimate_tau_li_s(t_scan, 1.0 + t_scan, t_gyro, 1.0 + t_gyro)
+        self.assertFalse(ramp_res['ok'])
+        self.assertEqual(ramp_res['reason'], 'AMBIGUOUS_CORRELATION')
+
+        # Diagnostic (Codex P1): low peak correlation < tau_li_corr_min reports TREO diagnostic, not error.
+        rng = np.random.default_rng(13)
+        n_scan = rng.normal(0.0, 1.0, size=len(t_scan))
+        n_gyro = rng.normal(0.0, 1.0, size=len(t_gyro))
+        low_c = estimate_tau_li_s(t_scan, n_scan, t_gyro, n_gyro)
+        self.assertTrue(low_c['ok'], low_c)
+        self.assertFalse(low_c['corr_sufficient'])
+        self.assertEqual(low_c['corr_maturity'], 'TREO')
+        self.assertTrue(low_c['diagnostic_only'])
+
 
 if __name__ == '__main__':
     unittest.main()
