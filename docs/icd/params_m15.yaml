@@ -109,3 +109,9 @@ params:
      note: "only filters a single bad sample before FAIL stops EV (ADR-0001)"}
   - {name: livox_stale_timeout, value: 0.5, unit: s, status: TREO, section: ADR-0003,
      note: "Livox /livox/health WARN stale-stream timeout; pending Mid-360S hardware bench"}
+  - {name: tau_li_corr_min, value: 0.5, unit: "1", status: TREO, section: N7,
+     note: "Diagnostic min cross-correlation peak for timesync_check tau_li"}
+  - {name: ext_rot_cond_min, value: 0.05, unit: "1", status: TREO, section: N7,
+     note: "Diagnostic min singular-value ratio for extrinsic_check rotation"}
+  - {name: ext_lever_sv_min, value: 0.1, unit: "1", status: TREO, section: N7,
+     note: "Diagnostic min singular value for extrinsic_check lever arm"}

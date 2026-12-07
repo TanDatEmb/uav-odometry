@@ -10,6 +10,7 @@ import sys
 REQUIRED_STEPS = (
     'ci_tests',
     'px4_config_tests',
+    'odom_tools_tests',
     'boundaries',
     'rt_hotloop',
     'icd_adr',

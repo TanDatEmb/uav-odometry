@@ -18,8 +18,8 @@ DOCKERFILE = REPO / 'ci/Dockerfile.l0'
 WORKFLOW = REPO / '.github/workflows/l0_pr_fast.yml'
 
 ALL_STEPS = [
-    'ci_tests', 'px4_config_tests', 'boundaries', 'rt_hotloop', 'icd_adr', 'se_registers',
-    'clang_format', 'odom_core_tsan', 'odom_core_asan', 'clang_tidy',
+    'ci_tests', 'px4_config_tests', 'odom_tools_tests', 'boundaries', 'rt_hotloop', 'icd_adr',
+    'se_registers', 'clang_format', 'odom_core_tsan', 'odom_core_asan', 'clang_tidy',
     'livox_decoder_sanitizers', 'livox_driver_ros2',
 ]
 
