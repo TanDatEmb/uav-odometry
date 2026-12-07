@@ -1,7 +1,7 @@
 # Build
 build/
 install/
-log/
+/log/
 out/
 .cache/
 compile_commands.json

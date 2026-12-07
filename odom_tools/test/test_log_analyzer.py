@@ -1,0 +1,116 @@
+"""Golden and must-fail tests for odom_tools.log_analyzer (M16, F16)."""
+import pathlib, struct, tempfile, unittest, zlib
+from odom_tools.log_analyzer import MAGIC, REQUIRED_BOOT_FIELDS, analyze_mcap, main
+
+
+def _rec(op: int, payload: bytes) -> bytes:
+    return struct.pack('<BQ', op, len(payload)) + payload
+
+
+def _s(val: str) -> bytes:
+    b = val.encode('utf-8')
+    return struct.pack('<I', len(b)) + b
+
+
+def _kv(d: dict) -> bytes:
+    body = b''.join(_s(k) + _s(str(v)) for k, v in d.items())
+    return struct.pack('<I', len(body)) + body
+
+
+def _valid_boot_meta() -> dict:
+    return {
+        'git_commit': 'deadbeef', 'git_dirty': 'false', 'build_flags': '-O2',
+        'cpu_arch': 'x86_64', 'airframe_id': 'quad_x', 'lidar_serial': 'MID360S_1',
+        'body_mask_sha256': 'aa', 'extrinsics_sha256': 'bb', 'm15_config_sha256': 'cc',
+        'px4_config_sha256': 'dd', 'origin_lat_deg': '21.0', 'origin_alt_m': '15.0',
+        'origin_gamma_mps2': '9.786',
+    }
+
+
+def _build_mcap(boot: dict | None, msgs: list[tuple[int, int, bytes]], inc: dict | None = None) -> bytes:
+    hdr = _rec(0x01, _s('') + _s('uav_odom'))
+    data = bytearray()
+    if boot is not None:
+        data += _rec(0x0F, _s('uav_odom.boot_header') + _kv(boot))
+    if inc is not None:
+        data += _rec(0x0F, _s('uav_odom.incident') + _kv(inc))
+    data += _rec(0x04, struct.pack('<HH', 1, 0) + _s('/odom/t1') + _s('raw') + _kv({}))
+    for seq, (ch, t_ns, payload) in enumerate(msgs):
+        data += _rec(0x05, struct.pack('<HIQQ', ch, seq, t_ns, t_ns) + payload)
+    crc = zlib.crc32(bytes(data)) & 0xFFFFFFFF
+    end = _rec(0x0E, struct.pack('<I', crc))
+    ftr = _rec(0x02, struct.pack('<QQI', 0, 0, 0))
+    return MAGIC + hdr + bytes(data) + end + ftr + MAGIC
+
+
+class LogAnalyzerTest(unittest.TestCase):
+    def test_golden_valid_and_truncated_kill9_mcap(self):
+        msgs = [(1, 1_000_000_000, b'ab'), (1, 2_000_000_000, b'cd')]
+        raw = _build_mcap(_valid_boot_meta(), msgs)
+        with tempfile.TemporaryDirectory() as tmp:
+            p = pathlib.Path(tmp) / 'ok.mcap'
+            p.write_bytes(raw)
+            res = analyze_mcap(p)
+            self.assertTrue(res['valid'], res)
+            self.assertEqual(res['total_messages'], 2)
+            self.assertFalse(res['truncated_unclean_shutdown'])
+            self.assertEqual(main(['--input', str(p)]), 0)
+
+            # Truncated mid-footer / pre-kill preserves all complete messages.
+            trunc = pathlib.Path(tmp) / 'kill9.mcap'
+            trunc.write_bytes(raw[:-25])
+            res_k = analyze_mcap(trunc)
+            self.assertTrue(res_k['valid'], res_k)
+            self.assertTrue(res_k['truncated_unclean_shutdown'])
+            self.assertEqual(res_k['total_messages'], 2)
+
+    def test_must_fail_corrupted_boot_header_magic_and_crc(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            bad_magic = pathlib.Path(tmp) / 'bad_magic.mcap'
+            bad_magic.write_bytes(b'NOTMCAP!' + b'\x00' * 32)
+            self.assertEqual(main(['--input', str(bad_magic)]), 1)
+
+            no_hdr = pathlib.Path(tmp) / 'no_hdr.mcap'
+            no_hdr.write_bytes(_build_mcap(None, [(1, 100, b'x')]))
+            self.assertFalse(analyze_mcap(no_hdr)['valid'])
+
+            bad_boot = _valid_boot_meta()
+            del bad_boot['lidar_serial']
+            miss_fld = pathlib.Path(tmp) / 'miss_fld.mcap'
+            miss_fld.write_bytes(_build_mcap(bad_boot, [(1, 100, b'x')]))
+            self.assertFalse(analyze_mcap(miss_fld)['valid'])
+
+            raw = bytearray(_build_mcap(_valid_boot_meta(), [(1, 100, b'x')]))
+            raw[-40] ^= 0xFF
+            bad_crc = pathlib.Path(tmp) / 'bad_crc.mcap'
+            bad_crc.write_bytes(bytes(raw))
+            self.assertFalse(analyze_mcap(bad_crc)['valid'])
+
+    def test_incident_window_golden_and_must_fail_out_of_window(self):
+        inc = {'reason_code': '7', 'trigger_ns': '25000000000'}
+        ok_msgs = [(1, 5_000_000_000, b'a'), (1, 35_000_000_000, b'b')]
+        bad_msgs = [(1, 1_000_000_000, b'a'), (1, 35_000_000_000, b'b')]
+        with tempfile.TemporaryDirectory() as tmp:
+            p_ok = pathlib.Path(tmp) / 'inc_ok.mcap'
+            p_ok.write_bytes(_build_mcap(_valid_boot_meta(), ok_msgs, inc=inc))
+            self.assertTrue(analyze_mcap(p_ok)['valid'])
+
+            p_bad = pathlib.Path(tmp) / 'inc_bad.mcap'
+            p_bad.write_bytes(_build_mcap(_valid_boot_meta(), bad_msgs, inc=inc))
+            res_bad = analyze_mcap(p_bad)
+            self.assertFalse(res_bad['valid'])
+
+            bad_dirty = _valid_boot_meta()
+            bad_dirty['git_dirty'] = 'maybe'
+            p_dirty = pathlib.Path(tmp) / 'bad_dirty.mcap'
+            p_dirty.write_bytes(_build_mcap(bad_dirty, ok_msgs))
+            self.assertFalse(analyze_mcap(p_dirty)['valid'])
+
+            bad_trig = pathlib.Path(tmp) / 'bad_trig.mcap'
+            bad_trig.write_bytes(_build_mcap(_valid_boot_meta(), ok_msgs, inc={'reason_code': '7', 'trigger_ns': 'abc'}))
+            self.assertFalse(analyze_mcap(bad_trig)['valid'])
+            self.assertEqual(len(REQUIRED_BOOT_FIELDS), 13)
+
+
+if __name__ == '__main__':
+    unittest.main()
