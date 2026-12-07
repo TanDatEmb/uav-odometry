@@ -131,6 +131,8 @@ run_step ci_tests "check scripts: golden and must-fail tests" \
   python3 -m unittest discover -s ci/scripts/tests
 run_step px4_config_tests "px4_config: golden and must-fail tests" \
   python3 -m unittest discover -s px4_config/1.18/test
+run_step odom_tools_tests "odom_tools: golden and must-fail tests" \
+  python3 -m unittest discover -s odom_tools/test
 run_step boundaries "boundaries" python3 ci/scripts/check_boundaries.py
 run_step rt_hotloop "real-time hot paths" python3 ci/scripts/check_rt_hotloop.py
 run_step icd_adr "ICD schema and ADR guard (base ${BASE})" \

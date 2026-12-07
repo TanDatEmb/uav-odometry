@@ -15,9 +15,10 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-yaml python3-jsonschema clang-format
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends python3-yaml python3-jsonschema python3-numpy python3-scipy clang-format
       - run: python3 -m unittest discover -s ci/scripts/tests
       - run: python3 -m unittest discover -s px4_config/1.18/test
+      - run: python3 -m unittest discover -s odom_tools/test
       - run: python3 ci/scripts/check_boundaries.py
       - run: python3 ci/scripts/check_rt_hotloop.py
       - run: python3 ci/scripts/check_icd_and_adr.py --base "origin/${{ github.base_ref || 'main' }}"
@@ -55,7 +56,7 @@ jobs:
       - run: |
           apt-get update && apt-get install -y --no-install-recommends \
             clang-format clang-tidy cmake g++ libgtest-dev ninja-build \
-            python3-colcon-common-extensions python3-jsonschema python3-yaml \
+            python3-colcon-common-extensions python3-jsonschema python3-numpy python3-scipy python3-yaml \
             ros-jazzy-ament-cmake-gtest ros-jazzy-diagnostic-msgs \
             ros-jazzy-rclcpp ros-jazzy-rclcpp-components ros-jazzy-sensor-msgs
       - run: |
