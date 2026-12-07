@@ -16,8 +16,8 @@ class RunLock:
         self._path = pathlib.Path(path)
         self._fd: int | None = None
 
-    def acquire(self, run_id: str) -> str | None:
-        """Take the lock and return the run id of a holder that died without release, else None."""
+    def acquire(self, run_id: str) -> None:
+        """Take the lock and record the holder. On any failure the descriptor is closed (unlocked)."""
         self._path.parent.mkdir(parents=True, exist_ok=True)
         fd = os.open(self._path, os.O_RDWR | os.O_CREAT, 0o644)
         try:
@@ -26,13 +26,12 @@ class RunLock:
             os.close(fd)
             raise RunLockBusy(f'{self._path} is held by another harness process') from None
         try:
-            previous = json.loads(os.pread(fd, 4096, 0) or b'{}').get('run_id')
-        except ValueError:
-            previous = None
-        os.ftruncate(fd, 0)
-        os.pwrite(fd, json.dumps({'pid': os.getpid(), 'run_id': run_id}).encode(), 0)
+            os.ftruncate(fd, 0)
+            os.pwrite(fd, json.dumps({'pid': os.getpid(), 'run_id': run_id}).encode(), 0)
+        except OSError:
+            os.close(fd)  # closing drops the flock; release() could not reach this fd
+            raise
         self._fd = fd
-        return previous
 
     def release(self) -> None:
         if self._fd is not None:

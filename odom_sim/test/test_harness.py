@@ -3,6 +3,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 import yaml
 
@@ -29,8 +30,9 @@ class ReuseDirHarness(Harness):
     """Broken variant: writes the new run into the previous run directory."""
     _prev = None
 
-    def _mark_previous_invalid(self, run_id):
-        self._prev = self.root / 'runs' / str(run_id) if run_id else None
+    def _recover_unfinished(self):
+        runs = sorted((self.root / 'runs').glob('*'))
+        self._prev = runs[-1] if runs else None
 
     def _new_run_dir(self, run_id):
         return self._prev if self._prev else super()._new_run_dir(run_id)
@@ -129,6 +131,29 @@ class HarnessTest(unittest.TestCase):
         self.assertEqual(harness.state, 'INVALID')
         Harness(self.root).start('abc', 2, 0.0)  # lock was released
 
+    def test_failed_recovery_is_retried_by_the_next_start(self):
+        old = self.root / 'runs' / 'old'
+        old.mkdir(parents=True)
+        (old / 'run.json').write_text(json.dumps({'state': 'RUNNING'}))
+
+        def full_disk(path, obj):
+            raise OSError(28, 'ENOSPC')
+
+        with self.assertRaises(HarnessRefused):
+            Harness(self.root, writer=full_disk).start('abc', 1, 0.0)
+        self.assertEqual(json.loads((old / 'run.json').read_text())['state'], 'RUNNING')
+        Harness(self.root).start('abc', 2, 0.0)
+        self.assertEqual(json.loads((old / 'run.json').read_text())['state'], 'INVALID')
+
+    def test_reused_instance_does_not_carry_stream_times(self):
+        harness = Harness(self.root)
+        harness.start('abc', 1, 0.0, streams=['ev'])
+        harness.heartbeat('ev', 100.0)
+        harness.finish(True)
+        harness.start('abc', 2, 0.0, streams=['ev'], sim_s=0.0)
+        self.assertFalse(harness.check(2.0, 0.0))  # ev never beat in this run
+        self.assertEqual(harness.finish(True), 'INVALID')
+
     def test_stale_process_probe(self):
         proc = self.root / 'proc'
         (proc / '123').mkdir(parents=True)
@@ -159,14 +184,22 @@ class BatchAndLockTest(unittest.TestCase):
         self.assertEqual(batch_verdict(['PASS'] * 21 + ['INVALID'], 22), 'INVALID')
         self.assertEqual(batch_verdict(['PASS'] * 21, 22), 'INVALID')  # a missing run
 
+    def test_lock_closed_when_record_write_fails(self):
+        path = pathlib.Path(tempfile.mkdtemp()) / 'x.lock'
+        first = RunLock(path)
+        with mock.patch('odom_sim.harness.run_lock.os.pwrite', side_effect=OSError(28, 'ENOSPC')):
+            with self.assertRaises(OSError):
+                first.acquire('r1')
+        RunLock(path).acquire('r2')  # not wedged by the failed attempt
+
     def test_lock_busy_then_free(self):
         path = pathlib.Path(tempfile.mkdtemp()) / 'x.lock'
         first, second = RunLock(path), RunLock(path)
-        self.assertIsNone(first.acquire('r1'))
+        first.acquire('r1')
         with self.assertRaises(RunLockBusy):
             second.acquire('r2')
         first.release()
-        self.assertIsNone(second.acquire('r2'))
+        second.acquire('r2')
 
 
 if __name__ == '__main__':

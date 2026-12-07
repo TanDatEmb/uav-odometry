@@ -68,25 +68,27 @@ class Harness:
                 self.run_dir / 'run.json',
                 {**self._meta, 'state': self.state, 'reason': self.reason})
 
-    def _mark_previous_invalid(self, run_id: str | None) -> None:
-        run_file = self.root / 'runs' / str(run_id) / 'run.json'
-        if run_id and run_file.is_file():
+    def _recover_unfinished(self) -> None:
+        """Holding the lock means every run still open on disk belongs to a dead harness."""
+        for run_file in sorted((self.root / 'runs').glob('*/run.json')):
             old = json.loads(run_file.read_text())
             if old.get('state') in _OPEN_STATES:
                 old.update(state='INVALID', reason='harness_died_while_' + old['state'])
-                write_json(run_file, old)
+                self._writer(run_file, old)
 
     def start(
         self, commit: str, seed: int, wall_s: float, versions: dict | None = None,
+        streams: Iterable[str] = (), sim_s: float = 0.0,
     ) -> pathlib.Path:
         run_id = f'{commit}_s{seed}_{time.time_ns()}'
         try:
-            previous = self._lock.acquire(run_id)
+            self._lock.acquire(run_id)
         except RunLockBusy as err:
             raise HarnessRefused(str(err)) from err
-        self.state = 'LOCKED'
+        self.state, self.reason = 'LOCKED', None
+        self._streams = {name: sim_s for name in streams}  # nothing carries over from a past run
         try:
-            self._mark_previous_invalid(previous)
+            self._recover_unfinished()
             self.run_dir = self._new_run_dir(run_id)
             self._meta = {
                 'run_id': run_id, 'commit': commit, 'seed': seed, 'versions': versions or {}}
