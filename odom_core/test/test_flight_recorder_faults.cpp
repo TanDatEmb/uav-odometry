@@ -324,6 +324,44 @@ TEST(FlightRecorderInteraction, StopClosesAbandonedIncident)
   EXPECT_EQ(open_incident_fds(), 0) << "stop() left an incident writer open";
 }
 
+TEST(FlightRecorderInteraction, RestartDropsStaleQueuedRecords)
+{
+  TmpDir old_dir("restart_old"), new_dir("restart_new");
+  FlightRecorder rec;
+  RecorderConfig cfg{};
+  cfg.output_dir = old_dir.path().string();
+  cfg.boot_header = valid_hdr();
+  cfg.tier2_rec_cap = 64U;
+  cfg.tier2_ckpt_cap = 2U;
+  cfg.max_drain_batch = 1U;
+  ASSERT_EQ(rec.start(cfg), ErrorCode::kOk);
+  const std::array<std::uint8_t, 8> payload{5U};
+  auto push = [&](std::int64_t t_ns) {
+    ASSERT_EQ(
+      rec.try_push_record(
+        ProducerLane::kT1, LogChannel::kT1, CoreTimeNs{t_ns}, payload.data(), payload.size()),
+      ErrorCode::kOk);
+  };
+  push(500'000'000LL);
+  push(1'000'000'000LL);
+  (void)rec.drain_once(CoreTimeNs{1'000'000'000LL});  // 1 record per call and lane
+  (void)rec.drain_once(CoreTimeNs{1'000'000'000LL});
+  rec.request_incident(9U, CoreTimeNs{2'000'000'000LL});
+  g_incident_fsyncs = 0;
+  (void)rec.drain_once(CoreTimeNs{13'000'000'000LL});  // opens the incident, exports 1 of 2
+  for (int idx = 0; idx < 3; ++idx) {
+    push(13'000'000'000LL + idx);  // still queued when stop() starts
+  }
+  g_fail_nth_incident_fsync = 2;  // the close sync of that incident fails inside stop()
+  EXPECT_FALSE(rec.stop());
+  g_fail_nth_incident_fsync = -1;
+  cfg.output_dir = new_dir.path().string();
+  ASSERT_EQ(rec.start(cfg), ErrorCode::kOk);
+  EXPECT_TRUE(rec.stop());
+  EXPECT_EQ(count_channel(new_dir.path(), "seg_", LogChannel::kT1), 0U)
+    << "records queued before the failed stop leaked into the new session";
+}
+
 TEST(FlightRecorderInteraction, SecondIncidentAfterCooldown)
 {
   TmpDir dir("two_incidents");

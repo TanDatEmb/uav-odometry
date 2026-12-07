@@ -70,6 +70,12 @@ ErrorCode FlightRecorder::start(const RecorderConfig & cfg) noexcept
     cfg_.fifo_bytes ? cfg_.fifo_bytes : gb_to_bytes(params::kLogFifoThreshold.value);
   cfg_.incident_cap_bytes =
     cfg_.incident_cap_bytes ? cfg_.incident_cap_bytes : gb_to_bytes(params::kLogIncidentCap.value);
+  // A failed stop() can leave records queued; they belong to the old session and old Boot Header.
+  LogRecord stale{};
+  for (auto & queue : queues_) {
+    while (queue.try_pop(stale) == ErrorCode::kOk) {
+    }
+  }
   ckpt_queue_ = std::make_unique<types::SpscQueue<T1Checkpoint, kCkptQueueCap>>();
   ckpt_scratch_ = std::make_unique<T1Checkpoint>();
   std::vector<LogRecord>(cfg_.tier2_rec_cap).swap(tier2_rec_ring_);
