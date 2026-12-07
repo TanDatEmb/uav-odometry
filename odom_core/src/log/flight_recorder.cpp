@@ -34,10 +34,17 @@ bool chk_io(std::atomic<std::uint64_t> & cnt, bool ok) noexcept
 }
 ErrorCode chk_drop(std::atomic<std::uint64_t> & cnt, ErrorCode rc) noexcept
 {
-  if (rc != ErrorCode::kOk) {
-    cnt.fetch_add(1U, std::memory_order_relaxed);
-  }
+  (void)chk_io(cnt, rc == ErrorCode::kOk);
   return rc;
+}
+// Oldest checkpoint at/before t0 is the replay base; window must start there.
+std::int64_t window_start(const std::vector<T1Checkpoint> & ring, std::size_t cnt, std::int64_t t0)
+{
+  std::int64_t best = INT64_MIN;
+  for (std::size_t idx = 0U; idx < cnt; ++idx) {
+    best = (ring[idx].t_ns.ns() <= t0) ? std::max(best, ring[idx].t_ns.ns()) : best;
+  }
+  return (best == INT64_MIN) ? t0 : best;
 }
 std::uint64_t def_gb(std::uint64_t cur, double gb) noexcept
 {
@@ -75,17 +82,6 @@ bool open_mcap(
   }
   return w.open(p, bh, chans.data(), kNumChan, inc) == types::ErrorCode::kOk;
 }
-void bump_idx(const std::string & stem, const std::string & head, std::uint32_t * next_idx) noexcept
-{
-  if (next_idx == nullptr || stem.rfind(head, 0U) != 0U || stem.size() <= head.size()) {
-    return;
-  }
-  char * end = nullptr;
-  const auto val = std::strtoul(stem.c_str() + head.size(), &end, kDecBase);
-  if (end != nullptr && *end == '\0') {
-    *next_idx = std::max(*next_idx, static_cast<std::uint32_t>(val) + 1U);
-  }
-}
 std::uint64_t scan_dir(
   const std::string & dir, const char * pfx, const std::string & skip, FileVec * out,
   std::uint32_t * next_idx = nullptr) noexcept
@@ -101,7 +97,14 @@ std::uint64_t scan_dir(
     if (out != nullptr && ent.path().string() != skip) {
       out->emplace_back(ent.last_write_time(ec), ent.path());
     }
-    bump_idx(ent.path().stem().string(), head, next_idx);
+    const std::string stem = ent.path().stem().string();
+    if (next_idx == nullptr || stem.rfind(head, 0U) != 0U || stem.size() <= head.size()) {
+      continue;
+    }
+    char * end = nullptr;
+    const auto val = std::strtoul(stem.c_str() + head.size(), &end, kDecBase);
+    *next_idx =
+      (*end == '\0') ? std::max(*next_idx, static_cast<std::uint32_t>(val) + 1U) : *next_idx;
   }
   return total;
 }
@@ -112,9 +115,7 @@ std::uint32_t prune_dir(
   std::error_code ec;
   FileVec files;
   (void)scan_dir(dir, nullptr, skip, &files);
-  std::sort(files.begin(), files.end(), [](const auto & a, const auto & b) {
-    return (a.first != b.first) ? (a.first < b.first) : (a.second.filename() < b.second.filename());
-  });
+  std::sort(files.begin(), files.end());
   std::uint32_t del = 0U;
   for (std::size_t idx = 0U; idx < files.size() && total >= cap; ++idx) {
     const auto fsz = std::filesystem::file_size(files[idx].second, ec);
@@ -127,11 +128,6 @@ std::uint32_t prune_dir(
 }
 }  // namespace
 
-std::size_t FlightRecorder::allocated_tier2_ram_bytes() const noexcept
-{
-  return (tier2_rec_ring_.capacity() * sizeof(LogRecord)) +
-         (ckpt_ring_.capacity() * sizeof(T1Checkpoint));
-}
 std::size_t FlightRecorder::drain_once(CoreTimeNs now_ns) noexcept
 {
   return active_.load(std::memory_order_acquire) ? drain_step(now_ns, cfg_.max_drain_batch) : 0U;
@@ -169,6 +165,7 @@ ErrorCode FlightRecorder::start(const RecorderConfig & cfg) noexcept
   (void)scan_dir(cfg_.output_dir + "/incidents", "inc", "", nullptr, &next_inc_idx_);
   drop_count_ = io_error_count_ = 0U;
   has_inc_ = inc_pending_ = inc_claimed_ = false;
+  last_rec_ns_.fill(INT64_MIN);
   if (!open_new_segment(CoreTimeNs{0})) {
     return ErrorCode::kDiskQuotaExceeded;
   }
@@ -261,6 +258,7 @@ std::size_t FlightRecorder::drain_lane(std::size_t lane, std::size_t max_batch) 
   std::size_t count = 0U;
   LogRecord rec{};
   for (; count < max_batch && queues_[lane].try_pop(rec) == ErrorCode::kOk; ++count) {
+    last_rec_ns_[lane] = rec.t_ns.ns();
     const bool t2 =
       rec.channel == ch_u16(LogChannel::kTier2Imu) || rec.channel == ch_u16(LogChannel::kTier2Scan);
     const bool t3 = rec.channel == ch_u16(LogChannel::kTier3Raw);
@@ -291,11 +289,12 @@ std::size_t FlightRecorder::drain_step(CoreTimeNs now_ns, std::size_t max_batch)
     (void)flush_and_fsync();
     last_fsync_ns_ = now_ns;
   }
+  const std::int64_t post_edge =
+    inc_trigger_ns_.load(std::memory_order_relaxed) + sec_to_ns(params::kTier2WindowAfter.value);
   if (
-    queues_[0].empty() && queues_[1].empty() && (ckpt_queue_ == nullptr || ckpt_queue_->empty()) &&
-    inc_pending_.load(std::memory_order_acquire) &&
-    now_ns.ns() >= (inc_trigger_ns_.load(std::memory_order_relaxed) +
-                    sec_to_ns(params::kTier2WindowAfter.value))) {
+    inc_pending_.load(std::memory_order_acquire) && now_ns.ns() >= post_edge &&
+    (queues_[0].empty() || last_rec_ns_[0] >= post_edge) &&
+    (queues_[1].empty() || last_rec_ns_[1] >= post_edge)) {
     (void)dump_incident(CoreTimeNs{inc_trigger_ns_.load(std::memory_order_relaxed)});
   }
   return count;
@@ -312,7 +311,8 @@ bool FlightRecorder::dump_incident(CoreTimeNs trig_ns) noexcept
   if (!chk_io(io_error_count_, open_mcap(iw, path, cfg_.boot_header, &inc))) {
     return false;
   }
-  const auto t0 = trig_ns.ns() - sec_to_ns(params::kTier2WindowBefore.value);
+  const auto t0 = window_start(
+    ckpt_ring_, ckpt_count_, trig_ns.ns() - sec_to_ns(params::kTier2WindowBefore.value));
   const auto t1 = trig_ns.ns() + sec_to_ns(params::kTier2WindowAfter.value);
   std::uint32_t seq = 0U;
   bool ok = true;

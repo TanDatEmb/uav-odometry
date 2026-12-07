@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "fr_test_util.hpp"
 #include "odom_core/log/flight_recorder.hpp"
 #include "odom_core/types/icd_structs.hpp"
 #include "odom_core/types/params_generated.hpp"
@@ -19,91 +20,10 @@
 namespace
 {
 
+using namespace fr_util;
 using namespace uav_odom::log;
 using uav_odom::types::CoreTimeNs;
 using uav_odom::types::ErrorCode;
-
-BootHeader valid_hdr()
-{
-  BootHeader h{};
-  h.git_commit = "deadbeef";
-  h.build_flags = "-O2 -fno-exceptions";
-  h.cpu_arch = "x86_64";
-  h.airframe_id = "quad_x_500";
-  h.lidar_serial = "MID360S_001";
-  h.body_mask_sha256 = "abc123";
-  h.extrinsics_sha256 = "def456";
-  h.m15_config_sha256 = "ghi789";
-  h.px4_config_sha256 = "jkl012";
-  h.origin_gamma_mps2 = 9.7867;
-  return h;
-}
-
-class TmpDir
-{
-public:
-  explicit TmpDir(const std::string & tag)
-  {
-    path_ =
-      std::filesystem::temp_directory_path() / ("wp07_m16_" + tag + "_" + std::to_string(getpid()));
-    std::filesystem::remove_all(path_);
-    std::filesystem::create_directories(path_);
-  }
-  ~TmpDir() { std::filesystem::remove_all(path_); }
-  [[nodiscard]] const std::filesystem::path & path() const noexcept { return path_; }
-
-private:
-  std::filesystem::path path_;
-};
-
-std::uint64_t u64_le(const std::uint8_t * ptr)
-{
-  std::uint64_t val = 0U;
-  for (std::size_t idx = 0U; idx < 8U; ++idx) {
-    val |= static_cast<std::uint64_t>(ptr[idx]) << (8U * idx);
-  }
-  return val;
-}
-
-std::uint16_t u16_le(const std::uint8_t * ptr)
-{
-  return static_cast<std::uint16_t>(ptr[0]) | (static_cast<std::uint16_t>(ptr[1]) << 8U);
-}
-
-struct MsgRec
-{
-  std::uint16_t channel{0U};
-  std::int64_t log_time_ns{0};
-  std::vector<std::uint8_t> payload{};
-};
-
-std::vector<MsgRec> read_mcap_msgs(const std::filesystem::path & p)
-{
-  std::ifstream in(p, std::ios::binary);
-  std::vector<std::uint8_t> raw{
-    std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
-  std::vector<MsgRec> out;
-  std::size_t off = 8U;
-  while (off + 9U <= raw.size()) {
-    const std::uint8_t op = raw[off];
-    const std::uint64_t len = u64_le(&raw[off + 1U]);
-    off += 9U;
-    if (off + len > raw.size()) {
-      break;
-    }
-    if (op == 0x05U && len >= 22U) {
-      MsgRec m{};
-      m.channel = u16_le(&raw[off]);
-      m.log_time_ns = static_cast<std::int64_t>(u64_le(&raw[off + 6U]));
-      m.payload.assign(
-        raw.begin() + static_cast<std::ptrdiff_t>(off + 22U),
-        raw.begin() + static_cast<std::ptrdiff_t>(off + len));
-      out.push_back(std::move(m));
-    }
-    off += len;
-  }
-  return out;
-}
 
 TEST(M16FlightRecorder, Default30sRetentionAndRamBudget)
 {
@@ -372,6 +292,89 @@ TEST(M16FlightRecorder, RetriesOpenAfterFailedRotation)
   EXPECT_TRUE(std::filesystem::is_regular_file(blocker));
   EXPECT_FALSE(rec->stop());
   EXPECT_EQ(read_mcap_msgs(blocker).size(), 1U);
+}
+
+TEST(M16FlightRecorder, IncidentCompletesUnderBacklog)
+{
+  TmpDir dir("backlog");
+  auto rec = std::make_unique<FlightRecorder>();
+  RecorderConfig cfg{};
+  cfg.output_dir = dir.path().string();
+  cfg.boot_header = valid_hdr();
+  cfg.tier2_rec_cap = 4096U;
+  cfg.tier2_ckpt_cap = 2U;
+  ASSERT_EQ(rec->start(cfg), ErrorCode::kOk);
+
+  const std::array<std::uint8_t, 8> p{7U};
+  auto push = [&](int idx) {
+    const CoreTimeNs t{static_cast<std::int64_t>(idx) * 100'000'000LL};
+    ASSERT_EQ(
+      rec->try_push_record(ProducerLane::kT2, LogChannel::kTier2Imu, t, p.data(), p.size()),
+      ErrorCode::kOk);
+    if (idx == 250) {
+      rec->request_incident(7U, t);
+    }
+  };
+  int next = 0;
+  for (; next < 128; ++next) {
+    push(next);
+  }
+  for (; next < 700; next += 64) {  // queue never empties: 128 backlog stays between drains
+    for (int off = 0; off < 64; ++off) {
+      push(next + off);
+    }
+    (void)rec->drain_once(CoreTimeNs{static_cast<std::int64_t>(next + 63) * 100'000'000LL});
+  }
+  EXPECT_EQ(rec->incident_count(), 1U);
+  const auto msgs = read_mcap_msgs(dir.path() / "incidents" / "inc_0000.mcap");
+  ASSERT_EQ(msgs.size(), 301U);
+  EXPECT_EQ(msgs.front().log_time_ns, 5'000'000'000LL);
+  EXPECT_EQ(msgs.back().log_time_ns, 35'000'000'000LL);
+  EXPECT_TRUE(rec->stop());
+}
+
+TEST(M16FlightRecorder, IncidentKeepsCheckpointAtWindowStart)
+{
+  TmpDir dir("ckpt_base");
+  auto rec = std::make_unique<FlightRecorder>();
+  RecorderConfig cfg{};
+  cfg.output_dir = dir.path().string();
+  cfg.boot_header = valid_hdr();
+  cfg.tier2_rec_cap = 128U;
+  cfg.tier2_ckpt_cap = 7U;
+  ASSERT_EQ(rec->start(cfg), ErrorCode::kOk);
+
+  auto cp = std::make_unique<T1Checkpoint>();
+  const std::array<std::uint8_t, 8> p{3U};
+  for (int sec = 1; sec <= 40; ++sec) {
+    const CoreTimeNs t{static_cast<std::int64_t>(sec) * 1'000'000'000LL};
+    ASSERT_EQ(
+      rec->try_push_record(ProducerLane::kT2, LogChannel::kTier2Imu, t, p.data(), p.size()),
+      ErrorCode::kOk);
+    if ((sec % 5) == 0 && sec <= 35) {
+      cp->t_ns = t;
+      ASSERT_EQ(rec->try_push_checkpoint(*cp), ErrorCode::kOk);
+    }
+    if (sec == 27) {
+      rec->request_incident(8U, t);  // window [7 s, 37 s]; replay base is the 5 s checkpoint
+    }
+    (void)rec->drain_once(t);
+  }
+  EXPECT_EQ(rec->incident_count(), 1U);
+  std::size_t ckpts = 0U, imus = 0U;
+  std::int64_t first_ckpt = -1, first_imu = -1;
+  for (const auto & m : read_mcap_msgs(dir.path() / "incidents" / "inc_0000.mcap")) {
+    const bool is_ck = m.channel == static_cast<std::uint16_t>(LogChannel::kCheckpoint);
+    ckpts += is_ck ? 1U : 0U;
+    imus += is_ck ? 0U : 1U;
+    std::int64_t & first = is_ck ? first_ckpt : first_imu;
+    first = (first < 0) ? m.log_time_ns : first;
+  }
+  EXPECT_EQ(first_ckpt, 5'000'000'000LL);
+  EXPECT_EQ(first_imu, 5'000'000'000LL);
+  EXPECT_EQ(ckpts, 7U);
+  EXPECT_EQ(imus, 33U);
+  EXPECT_TRUE(rec->stop());
 }
 
 }  // namespace

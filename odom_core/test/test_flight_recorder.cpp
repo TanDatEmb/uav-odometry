@@ -85,7 +85,6 @@ TEST(M16FlightRecorder, Tier2RamBudgetWithin128Mb)
 {
   const std::size_t ram_bytes = FlightRecorder::full_tier2_ram_bytes();
   const double ram_mib = static_cast<double>(ram_bytes) / (1024.0 * 1024.0);
-  EXPECT_EQ(sizeof(CompressedPoint), 8U);
   EXPECT_EQ(sizeof(uav_odom::types::LidarInfoPacket), 520U);
   EXPECT_LE(ram_mib, uav_odom::params::kTier2RamMax.value);
 }

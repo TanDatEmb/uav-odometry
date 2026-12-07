@@ -20,8 +20,7 @@ namespace uav_odom::log
 inline constexpr std::size_t kMaxRecordPayload = 576U, kLogQueueCap = 256U, kCkptQueueCap = 4U,
                              kStateDim = 27U, kCovSize = kStateDim * kStateDim,
                              kMaxPendingAcks = 8U, kTier2Rec30s = 92160U, kTier2CkptCount = 7U,
-                             kOosmRingBytes = 740000U, kCompressedPtBytes = 8U,
-                             kMaxDrainBatch = 64U, kProducerCount = 2U;
+                             kOosmRingBytes = 740000U, kMaxDrainBatch = 64U, kProducerCount = 2U;
 inline constexpr std::uint64_t kDefaultSegBytes = 50ULL * 1024ULL * 1024ULL;
 inline constexpr std::int64_t kDefaultSegNs = 60'000'000'000LL, kDefaultFsyncNs = 1'000'000'000LL;
 enum class ProducerLane : std::uint8_t
@@ -40,12 +39,6 @@ enum class LogChannel : std::uint8_t
   kTier2Scan = 7U,
   kTier3Raw = 8U
 };
-struct CompressedPoint
-{
-  std::uint16_t range_mm{0U}, az_cdeg{0U}, el_cdeg{0U};
-  std::uint8_t refl{0U}, tag{0U};
-};
-static_assert(sizeof(CompressedPoint) == kCompressedPtBytes, "CompressedPoint must be 8 bytes");
 struct PendingScanPrior
 {
   std::uint64_t scan_id{0U};
@@ -106,7 +99,11 @@ public:
   [[nodiscard]] std::uint32_t segment_count() const noexcept { return seg_count_; }
   [[nodiscard]] std::uint32_t incident_count() const noexcept { return inc_count_; }
   [[nodiscard]] bool incident_cap_warn() const noexcept { return inc_cap_warn_; }
-  [[nodiscard]] std::size_t allocated_tier2_ram_bytes() const noexcept;
+  [[nodiscard]] std::size_t allocated_tier2_ram_bytes() const noexcept
+  {
+    return (tier2_rec_ring_.capacity() * sizeof(LogRecord)) +
+           (ckpt_ring_.capacity() * sizeof(T1Checkpoint));
+  }
   [[nodiscard]] static constexpr std::size_t full_tier2_ram_bytes() noexcept
   {
     return (kTier2Rec30s * sizeof(LogRecord)) + (kTier2CkptCount * sizeof(T1Checkpoint));
@@ -129,6 +126,7 @@ private:
   std::string cur_seg_path_{};
   std::uint32_t seg_count_{0U}, inc_count_{0U}, next_seg_idx_{0U}, next_inc_idx_{0U}, msg_seq_{0U};
   types::CoreTimeNs seg_start_ns_{}, last_fsync_ns_{};
+  std::array<std::int64_t, kProducerCount> last_rec_ns_{};
   std::array<types::SpscQueue<LogRecord, kLogQueueCap>, kProducerCount> queues_{};
   std::unique_ptr<types::SpscQueue<T1Checkpoint, kCkptQueueCap>> ckpt_queue_{};
   std::unique_ptr<T1Checkpoint> ckpt_scratch_{};
