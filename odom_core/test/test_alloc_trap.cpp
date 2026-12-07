@@ -9,8 +9,10 @@
 #include <new>
 
 #include "odom_core/health/perf_counter.hpp"
+#include "odom_core/map/oct_vox_map.hpp"
 #include "odom_core/types/frames.hpp"
 #include "odom_core/types/icd_structs.hpp"
+#include "odom_core/types/params_generated.hpp"
 #include "odom_core/types/result.hpp"
 #include "odom_core/types/seqlock.hpp"
 #include "odom_core/types/spsc_queue.hpp"
@@ -148,6 +150,39 @@ TEST(AllocTrap, MustFailDetectsHeapAllocation)
   const std::size_t caught = trap.allocations();
   delete ptr;
   EXPECT_GT(caught, 0U);
+}
+
+TEST(AllocTrap, OctVoxMapHotPathZeroAllocations)
+{
+  uav_odom::map::OctVoxMap map;
+  uav_odom::map::OctVoxConfig cfg{};
+  cfg.voxel_size_m = uav_odom::params::kSVox.max_val;
+  cfg.pool_capacity = 512U;
+  cfg.max_subvoxel_pts = 20U;
+  cfg.window_half_xy_m = 120.0;
+  cfg.window_half_z_m = 40.0;
+  ASSERT_EQ(map.init(cfg), ErrorCode::kOk);
+
+  const AllocTrapScope trap;
+  const Vec3<FrameO> origin{{0.0, 0.0, 0.0}};
+  for (int i = 0; i < 2000; ++i) {
+    const Vec3<FrameO> pt{{
+      static_cast<double>(i % 40) * 1.1,
+      static_cast<double>(i / 40) * 1.1,
+      0.2,
+    }};
+    ASSERT_EQ(map.add_point(pt, origin), ErrorCode::kOk);
+    if ((i % 10) == 0) {
+      const auto knn = map.query_knn(pt, 5U, uav_odom::params::kSVox.max_val);
+      ASSERT_TRUE(knn.is_ok());
+      EXPECT_GE(knn.value().count, 1U);
+    }
+    if ((i % 200) == 199) {
+      (void)map.prune_outside(pt);
+    }
+  }
+  map.clear();
+  EXPECT_EQ(trap.allocations(), 0U);
 }
 
 }  // namespace
