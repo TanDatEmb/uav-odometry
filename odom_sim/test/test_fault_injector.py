@@ -1,0 +1,96 @@
+"""Golden and must-fail tests for the fault injector and its checker (F15, N7, case M4)."""
+import time
+import unittest
+
+from odom_sim.fault_injector.injector import Fault, FaultInjector
+from odom_sim.fault_injector.verify import verify_injection
+
+CYCLE_S = 0.01
+JUMP = Fault('gnss_n', 'offset', start_s=0.5, duration_s=0.3, magnitude=5.0)
+
+
+def run(injector, steps=100, stall_s=0.0, clock=None):
+    """Drive one stream at CYCLE_S in sim time; a slow consumer stalls each step in wall time."""
+    for step in range(steps):
+        sim_s = round(step * CYCLE_S, 9)
+        injector.apply('gnss_n', sim_s if clock is None else clock(sim_s), 100.0 + sim_s)
+        time.sleep(stall_s)
+
+
+class WallClockInjector(FaultInjector):
+    """Broken variant: decides from wall time since construction instead of sim time."""
+
+    def __init__(self, schedule):
+        super().__init__(schedule)
+        self._t0 = time.monotonic()
+
+    def apply(self, stream, sim_s, value):
+        wall_s = time.monotonic() - self._t0
+        out = super().apply(stream, wall_s, value)
+        row = self.log.pop()
+        self.log.append(type(row)(row.stream, sim_s, row.value_in, out))
+        return out
+
+
+class InjectorTest(unittest.TestCase):
+    def test_golden_offset_jump_passes_the_checker(self):
+        injector = FaultInjector([JUMP])
+        run(injector)
+        self.assertEqual(verify_injection(injector.log, injector.schedule, CYCLE_S), [])
+
+    def test_dropout_removes_samples(self):
+        fault = Fault('imu', 'dropout', 0.2, 0.1)
+        injector = FaultInjector([fault])
+        for step in range(50):
+            injector.apply('imu', round(step * CYCLE_S, 9), 1.0)
+        self.assertEqual(verify_injection(injector.log, [fault], CYCLE_S), [])
+        self.assertTrue(any(r.value_out is None for r in injector.log))
+
+    def test_case_m4_stalled_consumer_does_not_move_injection(self):
+        injector = FaultInjector([JUMP])
+        run(injector, stall_s=0.015)  # wall time runs 1.5x ahead of sim time
+        self.assertEqual(verify_injection(injector.log, injector.schedule, CYCLE_S), [])
+
+    def test_case_m4_wall_clock_variant_is_caught(self):
+        injector = WallClockInjector([JUMP])
+        run(injector, stall_s=0.015)
+        problems = verify_injection(injector.log, injector.schedule, CYCLE_S)
+        self.assertTrue(any('onset' in p or 'offset' in p for p in problems), problems)
+
+    def test_checker_catches_wrong_magnitude(self):
+        injector = FaultInjector([Fault('gnss_n', 'offset', 0.5, 0.3, magnitude=5.06)])
+        run(injector)  # injected 5.06 where 5.0 was scheduled: 1.2 % off
+        self.assertTrue(verify_injection(injector.log, [JUMP], CYCLE_S))
+
+    def test_checker_catches_late_onset_and_early_end(self):
+        late = FaultInjector([Fault('gnss_n', 'offset', 0.52, 0.3, 5.0)])
+        run(late)
+        self.assertTrue(any('onset' in p for p in verify_injection(late.log, [JUMP], CYCLE_S)))
+        short = FaultInjector([Fault('gnss_n', 'offset', 0.5, 0.2, 5.0)])
+        run(short)
+        self.assertTrue(any('end' in p for p in verify_injection(short.log, [JUMP], CYCLE_S)))
+
+    def test_checker_catches_change_outside_window_and_missing_coverage(self):
+        injector = FaultInjector([JUMP, Fault('gnss_n', 'offset', 0.9, 0.05, 1.0)])
+        run(injector)
+        self.assertTrue(any('outside' in p for p in verify_injection(injector.log, [JUMP], CYCLE_S)))
+        self.assertTrue(verify_injection([], [JUMP], CYCLE_S))
+
+    def test_checker_fails_on_nan_output(self):
+        injector = FaultInjector([JUMP])
+        run(injector)
+        row = next(r for r in injector.log if r.sim_s == 0.6)
+        injector.log[injector.log.index(row)] = type(row)(row.stream, row.sim_s, row.value_in, float('nan'))
+        self.assertTrue(verify_injection(injector.log, injector.schedule, CYCLE_S))
+
+    def test_bad_schedules_are_rejected(self):
+        with self.assertRaises(ValueError):
+            FaultInjector([Fault('a', 'scramble', 0.0, 1.0)])
+        with self.assertRaises(ValueError):
+            FaultInjector([Fault('a', 'offset', 0.0, 0.0)])
+        with self.assertRaises(ValueError):
+            FaultInjector([Fault('a', 'offset', 0.0, 1.0), Fault('a', 'dropout', 0.5, 1.0)])
+
+
+if __name__ == '__main__':
+    unittest.main()
