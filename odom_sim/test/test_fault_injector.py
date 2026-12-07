@@ -73,8 +73,34 @@ class InjectorTest(unittest.TestCase):
     def test_checker_catches_change_outside_window_and_missing_coverage(self):
         injector = FaultInjector([JUMP, Fault('gnss_n', 'offset', 0.9, 0.05, 1.0)])
         run(injector)
-        self.assertTrue(any('outside' in p for p in verify_injection(injector.log, [JUMP], CYCLE_S)))
+        self.assertTrue(any('no scheduled fault' in p for p in verify_injection(injector.log, [JUMP], CYCLE_S)))
         self.assertTrue(verify_injection([], [JUMP], CYCLE_S))
+
+    def test_two_faults_on_one_stream_are_checked_separately(self):
+        faults = [Fault('gnss_n', 'offset', 0.2, 0.1, 5.0), Fault('gnss_n', 'offset', 0.6, 0.1, 5.0)]
+        injector = FaultInjector(faults)
+        run(injector)
+        self.assertEqual(verify_injection(injector.log, faults, CYCLE_S), [])
+        late = FaultInjector([faults[0], Fault('gnss_n', 'offset', 0.62, 0.1, 5.0)])
+        run(late)  # the second fault starts 2 cycles late: still reported per fault
+        self.assertTrue(any('onset' in p for p in verify_injection(late.log, faults, CYCLE_S)))
+
+    def test_change_on_an_unscheduled_stream_is_caught(self):
+        injector = FaultInjector([JUMP])
+        run(injector)
+        injector.apply('imu', 0.1, 1.0)
+        injector.log.append(type(injector.log[0])('imu', 0.2, 1.0, 999.0))
+        problems = verify_injection(injector.log, injector.schedule, CYCLE_S)
+        self.assertTrue(any('imu@0.2' in p for p in problems))
+
+    def test_truncated_log_cannot_certify_an_injection(self):
+        injector = FaultInjector([Fault('gnss_n', 'offset', 0.2, 0.1, 5.0)])
+        run(injector)
+        fault = injector.schedule[0]
+        kept = [r for r in injector.log if r.sim_s in (0.0, 0.2, 0.29)]  # no recovery observed
+        self.assertTrue(verify_injection(kept, [fault], CYCLE_S))
+        gappy = [r for r in injector.log if not 0.22 < r.sim_s < 0.28]  # samples missing inside
+        self.assertTrue(any('gap' in p for p in verify_injection(gappy, [fault], CYCLE_S)))
 
     def test_checker_fails_on_nan_output(self):
         injector = FaultInjector([JUMP])
