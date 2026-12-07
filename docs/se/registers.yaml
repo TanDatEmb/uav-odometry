@@ -106,9 +106,9 @@ budgets:
     allowable: 50.0
     unit: ms
     allocated: "T2 OctVox/HKNN + IEKF registration (M15 TREO t_t2_p99; diagnostic only)"
-    predicted: "TBD in WP-M0-05 / M1"
+    predicted: "WP-M0-05 dev-PC Release (i7-12700H, map-only 4-iter kNN+insert+prune): 7.692-12.021 ms p99 @ 2000 pts, 27.874-48.573 ms p99 @ 5000 pts (dense random volume); IEKF solve & Orin NX ARM64 pending M1/M5"
     measured: null
-    uncertainty: "Dev PC vs Orin NX CPU/thermal variance"
+    uncertainty: "High: 5000-pt dense volume @ s_vox=0.5 reaches 48.57 ms p99 near 50 ms TREO before IEKF & Orin NX ARM64 variance"
     margin_rule: "Diagnostic until t_t2_p99 promoted to DUYET via ADR"
     owner: lio_lead
     gate: M1_and_M5
@@ -183,7 +183,8 @@ assumptions:
     method: "WP-M0-05 unit test with deliberate float32 must-fail check"
     due_gate: M0_WP05
     impact_if_false: "Map quantization corrupts registration far from origin"
-    status: UNVERIFIED
+    status: VERIFIED
+    evidence: "WP-M0-05 (#22): BlockLocal20KmSubMillimeter measured 0.000021 mm max 3D error at 20 km vs 1.464844 mm FAIL in MustFailFloat32At20KmGt1Mm; ci/run_l0.sh L0 PASS"
   - id: ASM-04
     statement: "Barometer + GNSS height correlation between odom_core and PX4 EKF2 does not destabilize z or vertical covariance."
     basis: "M14 o_hat vertical offset + ADR-0002 EKF2_HGT_REF=0, EKF2_GPS_CTRL=2"
@@ -480,9 +481,10 @@ review_findings:
     priority: P0
     title: "Apply SE process on Pilot WP (WP-M0-05) and demonstrate defect/budget prevention"
     disposition: Accepted
-    status: Planned
-    issue_or_pr: "#19, WP-M0-05"
+    status: Implemented
+    issue_or_pr: "#19, #22"
     process_action: "Pilot WP-M0-05 selected (immediately testable on dev PC: double/block precision & RAM/timing budgets)"
+    verification_evidence: "WP-M0-05 (#22) exercised end-to-end SE flow: (1) D-b audit rejected upstream Super-LIO c13c5de2 (GPL-3.0, PCL/exceptions, std::list/robin_map hot-path alloc, float32 coordinates) before coding; (2) ASM-03 verified (0.000021 mm vs 1.464844 mm float32 must-fail); (3) BDG-04 diagnostic benchmark flagged 5000-pt dense volume @ s_vox=0.5 (48.573 ms p99 near 50 ms TREO before IEKF/Orin NX) and measured 14.680-32.238 MiB map snapshots for ADR-0001; ci/run_l0.sh passed. Pending owner effectiveness sign-off (ESER-002-A07)."
   - id: ESER-002-A07
     source: ESER-002
     type: GAP

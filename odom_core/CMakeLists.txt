@@ -35,7 +35,7 @@ add_custom_command(OUTPUT "${ODOM_PARAMS_HDR}"
     --input "${CMAKE_CURRENT_SOURCE_DIR}/../docs/icd/params_m15.yaml" --output "${ODOM_PARAMS_HDR}"
   DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/../docs/icd/params_m15.yaml"
     "${CMAKE_CURRENT_SOURCE_DIR}/../ci/scripts/gen_params.py")
-add_library(odom_core src/build_info.cpp "${ODOM_PARAMS_HDR}")
+add_library(odom_core src/build_info.cpp src/map/oct_vox_map.cpp "${ODOM_PARAMS_HDR}")
 add_library(odom_core::odom_core ALIAS odom_core)
 target_include_directories(odom_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> $<BUILD_INTERFACE:${ODOM_GEN_INC}>
@@ -47,7 +47,8 @@ target_compile_definitions(odom_core PUBLIC
 if(ODOM_BUILD_TESTS)
   enable_testing()
   find_package(GTest REQUIRED)
-  add_executable(odom_core_tests test/test_build_info.cpp test/test_types_and_concurrency.cpp)
+  add_executable(odom_core_tests test/test_build_info.cpp
+    test/test_types_and_concurrency.cpp test/test_oct_vox_map.cpp)
   # Tests may use exceptions (gtest); the library itself may not.
   target_compile_options(odom_core_tests PRIVATE -Wall -Wextra -Werror)
   target_link_libraries(odom_core_tests PRIVATE odom_core GTest::gtest_main)
