@@ -425,9 +425,10 @@ review_findings:
     priority: P1
     title: "Reproducible CI lacking livox_driver ROS 2 build/test & artifact archive"
     disposition: Accepted
-    status: Planned
+    status: Implemented
     issue_or_pr: "#12"
-    process_action: "Tracked as M0 CI follow-up after pilot WP or alongside M0 closeout"
+    process_action: "Added fail-closed ROS 2 Jazzy + Livox-SDK2 colcon/sanitizer checks to ci/run_l0.sh, multi-arch ci/Dockerfile.l0 (amd64/arm64), l0_pr_fast.yml livox_driver container job, and deterministic JSON report ci/scripts/l0_report.py"
+    verification_evidence: "Local ci/run_l0.sh (all 12 steps PASS including livox_driver ASan/TSan & colcon test 15 tests) + test_l0_report.py golden/must-fail; Docker/Actions & Orin NX ARM64 not yet run"
   - id: ESER-002-A01
     source: ESER-002
     type: GAP
