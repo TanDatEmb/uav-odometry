@@ -34,8 +34,10 @@ class RunLock:
         self._fd = fd
 
     def release(self) -> None:
+        """Drop the lock even if clearing the record fails (closing the descriptor unlocks it)."""
         if self._fd is not None:
-            os.ftruncate(self._fd, 0)
-            fcntl.flock(self._fd, fcntl.LOCK_UN)
-            os.close(self._fd)
-            self._fd = None
+            fd, self._fd = self._fd, None
+            try:
+                os.ftruncate(fd, 0)
+            finally:
+                os.close(fd)

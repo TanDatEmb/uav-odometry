@@ -43,8 +43,10 @@ class Harness:
         self._lock = lock_factory(self.root / 'harness.lock')
         self._writer = writer
         self._prechecks = tuple(prechecks)
-        self._hb_timeout_s = require_m15_param('harness_heartbeat_timeout', params_path)[0]
-        self._px4_timeout_s = require_m15_param('px4_hang_timeout', params_path)[0]
+        self._hb_timeout_s, hb_status = require_m15_param('harness_heartbeat_timeout', params_path)
+        self._px4_timeout_s, px4_status = require_m15_param('px4_hang_timeout', params_path)
+        # A TREO threshold makes every verdict diagnostic, not acceptance evidence (AGENTS.md).
+        self.diagnostic = 'DUYET' != hb_status or 'DUYET' != px4_status
         self.state = 'IDLE'
         self.reason: str | None = None
         self.run_dir: pathlib.Path | None = None
@@ -85,13 +87,14 @@ class Harness:
             self._lock.acquire(run_id)
         except RunLockBusy as err:
             raise HarnessRefused(str(err)) from err
-        self.state, self.reason = 'LOCKED', None
+        self.state, self.reason, self.run_dir, self._meta = 'LOCKED', None, None, {}
         self._streams = {name: sim_s for name in streams}  # nothing carries over from a past run
         try:
             self._recover_unfinished()
             self.run_dir = self._new_run_dir(run_id)
             self._meta = {
-                'run_id': run_id, 'commit': commit, 'seed': seed, 'versions': versions or {}}
+                'run_id': run_id, 'commit': commit, 'seed': seed, 'versions': versions or {},
+                'diagnostic': self.diagnostic}
             self._goto('PRECHECK')
             for check in self._prechecks:
                 error = check()
@@ -135,13 +138,19 @@ class Harness:
             self._save()
         except OSError:
             pass  # the run is already invalid; the lock must still be released
-        self._lock.release()
+        self._release()
+
+    def _release(self) -> None:
+        try:
+            self._lock.release()
+        except OSError:
+            pass  # the lock is dropped anyway; the verdict must still be returned
 
     def finish(self, passed: bool) -> str:
-        """Return PASS, FAIL or INVALID. Any write error or earlier fault gives INVALID."""
+        """Return PASS, FAIL (with _DIAGNOSTIC while a threshold is TREO) or INVALID. Any write error or earlier fault gives INVALID."""
         if self.state == 'INVALID':
             return 'INVALID'
-        verdict = 'PASS' if passed else 'FAIL'
+        verdict = ('PASS' if passed else 'FAIL') + ('_DIAGNOSTIC' if self.diagnostic else '')
         try:
             self._goto('DRAINING')
             self._meta['verdict'] = verdict
@@ -150,12 +159,13 @@ class Harness:
         except OSError as err:
             self.invalidate(f'result write failed: {err}')
             return 'INVALID'
-        self._lock.release()
+        self._release()
         return verdict
 
 
 def batch_verdict(verdicts: list[str], expected: int) -> str:
-    """A batch passes only if every expected run ran, was valid and passed."""
+    """A batch passes only if every expected run ran, was valid and passed; diagnostic stays so."""
     if len(verdicts) != expected or 'INVALID' in verdicts:
         return 'INVALID'
-    return 'PASS' if all(v == 'PASS' for v in verdicts) else 'FAIL'
+    tag = '_DIAGNOSTIC' if any(v.endswith('_DIAGNOSTIC') for v in verdicts) else ''
+    return ('PASS' if all(v.startswith('PASS') for v in verdicts) else 'FAIL') + tag

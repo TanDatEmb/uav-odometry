@@ -89,13 +89,14 @@ class HarnessTest(unittest.TestCase):
         meta = json.loads((run_dir / 'run.json').read_text())
         self.assertEqual((meta['state'], meta['seed'], meta['commit']), ('RUNNING', 7, 'abc'))
         self.assertEqual(meta['versions'], {'px4': 'deadbeef'})
-        self.assertEqual(harness.finish(True), 'PASS')
-        self.assertEqual(json.loads((run_dir / 'run.json').read_text())['state'], 'UNLOCKED')
+        self.assertEqual(harness.finish(True), 'PASS_DIAGNOSTIC')  # both timeouts are TREO
+        saved = json.loads((run_dir / 'run.json').read_text())
+        self.assertEqual((saved['state'], saved['diagnostic']), ('UNLOCKED', True))
 
     def test_failed_criterion_gives_fail_not_invalid(self):
         harness = Harness(self.root)
         harness.start('abc', 1, 0.0)
-        self.assertEqual(harness.finish(False), 'FAIL')
+        self.assertEqual(harness.finish(False), 'FAIL_DIAGNOSTIC')
 
     def test_heartbeat_timeout_boundary_in_sim_time(self):
         harness = Harness(self.root)
@@ -122,7 +123,7 @@ class HarnessTest(unittest.TestCase):
         harness.invalidate('test')
         nxt = Harness(self.root)
         nxt.start('abc', 2, 0.0)
-        self.assertEqual(nxt.finish(True), 'PASS')
+        self.assertEqual(nxt.finish(True), 'PASS_DIAGNOSTIC')
 
     def test_precheck_failure_refuses_and_marks_invalid(self):
         harness = Harness(self.root, prechecks=[lambda: 'px4 running'])
@@ -154,6 +155,32 @@ class HarnessTest(unittest.TestCase):
         self.assertFalse(harness.check(2.0, 0.0))  # ev never beat in this run
         self.assertEqual(harness.finish(True), 'INVALID')
 
+    def test_verdict_is_plain_only_when_both_timeouts_are_approved(self):
+        path = self.root / 'params.yaml'
+        path.write_text(yaml.safe_dump({'params': [
+            {'name': n, 'value': 1.0, 'status': 'DUYET'}
+            for n in ('harness_heartbeat_timeout', 'px4_hang_timeout')]}))
+        harness = Harness(self.root, params_path=path)
+        harness.start('abc', 1, 0.0)
+        self.assertEqual(harness.finish(True), 'PASS')
+
+    def test_failed_start_of_second_run_leaves_first_run_record(self):
+        harness = Harness(self.root)
+        first_dir = harness.start('abc', 1, 0.0)
+        self.assertEqual(harness.finish(True), 'PASS_DIAGNOSTIC')
+        with mock.patch.object(Harness, '_new_run_dir', side_effect=OSError(5, 'EIO')):
+            with self.assertRaises(HarnessRefused):
+                harness.start('abc', 2, 0.0)
+        saved = json.loads((first_dir / 'run.json').read_text())
+        self.assertEqual((saved['state'], saved['verdict']), ('UNLOCKED', 'PASS_DIAGNOSTIC'))
+
+    def test_lock_released_and_verdict_returned_when_release_fails(self):
+        harness = Harness(self.root)
+        harness.start('abc', 1, 0.0)
+        with mock.patch('odom_sim.harness.run_lock.os.ftruncate', side_effect=OSError(5, 'EIO')):
+            self.assertEqual(harness.finish(True), 'PASS_DIAGNOSTIC')
+        Harness(self.root).start('abc', 2, 0.0)  # the lock was not retained
+
     def test_stale_process_probe(self):
         proc = self.root / 'proc'
         (proc / '123').mkdir(parents=True)
@@ -183,6 +210,8 @@ class BatchAndLockTest(unittest.TestCase):
         self.assertEqual(batch_verdict(['PASS'] * 21 + ['FAIL'], 22), 'FAIL')
         self.assertEqual(batch_verdict(['PASS'] * 21 + ['INVALID'], 22), 'INVALID')
         self.assertEqual(batch_verdict(['PASS'] * 21, 22), 'INVALID')  # a missing run
+        self.assertEqual(batch_verdict(['PASS_DIAGNOSTIC'] * 22, 22), 'PASS_DIAGNOSTIC')
+        self.assertEqual(batch_verdict(['PASS'] * 21 + ['FAIL_DIAGNOSTIC'], 22), 'FAIL_DIAGNOSTIC')
 
     def test_lock_closed_when_record_write_fails(self):
         path = pathlib.Path(tempfile.mkdtemp()) / 'x.lock'
