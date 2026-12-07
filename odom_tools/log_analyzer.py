@@ -120,7 +120,9 @@ def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | Non
     if not (saw_footer and saw_trailing_magic):
         truncated = True
     _validate_boot_header(boot_hdr, errors)
-    if data_end is not None and crc_expected is not None and crc_expected != 0:
+    if (saw_footer or saw_trailing_magic) and data_end is None:
+        errors.append('missing MCAP DataEnd record in closed segment')
+    elif data_end is not None and crc_expected is not None and crc_expected != 0:
         actual_crc = zlib.crc32(raw[:data_end]) & 0xFFFFFFFF
         if actual_crc != crc_expected:
             errors.append(f'DataEnd CRC32 mismatch: expected=0x{crc_expected:08x}, actual=0x{actual_crc:08x}')

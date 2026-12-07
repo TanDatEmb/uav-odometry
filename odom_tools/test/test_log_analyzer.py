@@ -88,6 +88,10 @@ class LogAnalyzerTest(unittest.TestCase):
             self.assertFalse(analyze_mcap(miss_fld)['valid'])
 
             raw = bytearray(_build_mcap(_valid_boot_meta(), [(1, 100, b'x')]))
+            no_end = pathlib.Path(tmp) / 'no_data_end.mcap'
+            no_end.write_bytes(bytes(raw[:-50] + raw[-37:]))
+            self.assertFalse(analyze_mcap(no_end)['valid'])
+
             raw[-40] ^= 0xFF
             bad_crc = pathlib.Path(tmp) / 'bad_crc.mcap'
             bad_crc.write_bytes(bytes(raw))
