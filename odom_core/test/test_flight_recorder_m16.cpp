@@ -220,6 +220,9 @@ TEST(M16FlightRecorder, BoundedDrainDoesNotStarveFsync)
   for (int step = 0; step < 4; ++step) {
     EXPECT_EQ(rec->drain_once(CoreTimeNs{10'600'000'000LL + (step * 100'000'000LL)}), 8U);
   }
+  for (int step = 4; step < 8; ++step) {
+    EXPECT_EQ(rec->drain_once(CoreTimeNs{10'600'000'000LL + (step * 100'000'000LL)}), 0U);
+  }
   EXPECT_EQ(rec->incident_count(), 1U);
   EXPECT_EQ(rec->io_error_count(), 0U);
   EXPECT_TRUE(rec->stop());
@@ -319,7 +322,7 @@ TEST(M16FlightRecorder, IncidentCompletesUnderBacklog)
   for (; next < 128; ++next) {
     push(next);
   }
-  for (; next < 700; next += 64) {  // queue never empties: 128 backlog stays between drains
+  for (; next < 768; next += 64) {  // queue never empties: 128 backlog stays between drains
     for (int off = 0; off < 64; ++off) {
       push(next + off);
     }

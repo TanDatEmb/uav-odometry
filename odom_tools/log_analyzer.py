@@ -94,8 +94,7 @@ def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | Non
             elif op == 0x05:
                 cid, _, log_t, _ = struct.unpack_from('<HIQQ', body, 0)
                 topic = channels.get(cid, f'ch_{cid}')
-                if topic == '/odom/ckpt':
-                    ckpt_t.append(log_t)
+                if topic == '/odom/ckpt': ckpt_t.append(log_t)
                 msg_counts[topic] = msg_counts.get(topic, 0) + 1
                 total_msgs += 1
                 t_min = log_t if t_min is None else min(t_min, log_t)
@@ -136,9 +135,8 @@ def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | Non
             w_before = int(round(require_m15_param('tier2_window_before', params_path)[0] * 1.0e9))
             w_after = int(round(require_m15_param('tier2_window_after', params_path)[0] * 1.0e9))
             pre = [t for t in ckpt_t if t < trig - w_before]
-            lo = pre[0] if len(pre) == 1 else trig - w_before
-            if len(pre) > 1 or t_min < lo or t_max > trig + w_after:
-                errors.append(f'incident timestamps [{t_min}, {t_max}] outside [{lo}, {trig + w_after}]')
+            if len(pre) > 1 or t_min < (pre[0] if pre else trig - w_before) or t_max > trig + w_after:
+                errors.append(f'incident timestamps [{t_min}, {t_max}] outside [{pre[0] if pre else trig - w_before}, {trig + w_after}]')
         elif trig < 0 and not any('trigger_ns' in err for err in errors):
             errors.append('negative trigger_ns in incident metadata')
 

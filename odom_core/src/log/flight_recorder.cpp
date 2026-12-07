@@ -14,8 +14,7 @@ using namespace types;
 namespace
 {
 constexpr std::size_t kNumChan = 8U, kNumBufCap = 64U;
-constexpr std::int64_t kNsPerSec = 1'000'000'000LL;
-constexpr std::uint64_t kBytesPerGb = 1'000'000'000ULL, kBytesPerMib = 1024ULL * 1024ULL;
+constexpr double kGiga = 1.0e9, kMibD = 1048576.0;
 constexpr int kDecBase = 10;
 constexpr const char * kTopics[kNumChan]{"/odom/t1",      "/odom/t2",    "/odom/inno",
                                          "/odom/event",   "/odom/ckpt",  "/odom/t2_imu",
@@ -34,22 +33,11 @@ ErrorCode chk_drop(std::atomic<std::uint64_t> & cnt, ErrorCode rc) noexcept
   (void)chk_io(cnt, rc == ErrorCode::kOk);
   return rc;
 }
-std::int64_t window_start(const std::vector<T1Checkpoint> & ring, std::size_t cnt, std::int64_t t0)
+std::uint64_t rbase(std::uint64_t t, std::size_t cap) noexcept
 {
-  std::int64_t best = INT64_MIN;
-  for (std::size_t idx = 0U; idx < cnt; ++idx) {
-    best = (ring[idx].t_ns.ns() <= t0) ? std::max(best, ring[idx].t_ns.ns()) : best;
-  }
-  return (best == INT64_MIN) ? t0 : best;
+  return (t > cap) ? (t - cap) : 0U;
 }
-std::uint64_t def_gb(std::uint64_t cur, double gb) noexcept
-{
-  return (cur != 0U) ? cur : static_cast<std::uint64_t>(gb * static_cast<double>(kBytesPerGb));
-}
-std::int64_t sec_to_ns(double s) noexcept
-{
-  return static_cast<std::int64_t>(s * static_cast<double>(kNsPerSec));
-}
+std::int64_t sec_to_ns(double s) noexcept { return static_cast<std::int64_t>(s * kGiga); }
 std::string seg_path(const std::string & dir, const char * pfx, std::uint32_t idx) noexcept
 {
   char buf[kNumBufCap]{};
@@ -62,13 +50,6 @@ std::size_t cp_payload_bytes(const T1Checkpoint & cp) noexcept
            cp.oosm_blob.data() - reinterpret_cast<const std::uint8_t *>(&cp)) +
          std::min<std::size_t>(cp.oosm_bytes, kOosmRingBytes);
 }
-template <typename T>
-void ring_push(std::vector<T> & r, std::size_t & head, std::size_t & count, const T & v) noexcept
-{
-  r[head] = v;
-  head = (head + 1U) % r.size();
-  count = std::min(count + 1U, r.size());
-}
 bool open_mcap(
   McapWriter & w, const std::string & p, const BootHeader & bh, const IncidentMeta * inc) noexcept
 {
@@ -76,7 +57,7 @@ bool open_mcap(
   for (std::size_t idx = 0U; idx < kNumChan; ++idx) {
     chans[idx] = {static_cast<std::uint16_t>(idx + 1U), kTopics[idx], "raw"};
   }
-  return w.open(p, bh, chans.data(), kNumChan, inc) == types::ErrorCode::kOk;
+  return w.open(p, bh, chans.data(), kNumChan, inc) == ErrorCode::kOk;
 }
 std::uint64_t scan_dir(
   const std::string & dir, const char * pfx, const std::string & skip, FileVec * out,
@@ -138,7 +119,7 @@ ErrorCode FlightRecorder::start(const RecorderConfig & cfg) noexcept
     cfg.fsync_ns > sec_to_ns(params::kTFsyncMax.value) || cfg.tier2_rec_cap == 0U ||
     cfg.tier2_ckpt_cap == 0U || cfg.max_drain_batch == 0U ||
     ((cfg.tier2_rec_cap * sizeof(LogRecord)) + (cfg.tier2_ckpt_cap * sizeof(T1Checkpoint))) >
-      static_cast<std::size_t>(params::kTier2RamMax.value * static_cast<double>(kBytesPerMib))) {
+      static_cast<std::size_t>(params::kTier2RamMax.value * kMibD)) {
     return ErrorCode::kOutOfRange;
   }
   std::error_code ec;
@@ -146,22 +127,25 @@ ErrorCode FlightRecorder::start(const RecorderConfig & cfg) noexcept
     return ErrorCode::kDiskQuotaExceeded;
   }
   cfg_ = cfg;
-  cfg_.quota_bytes = def_gb(cfg_.quota_bytes, params::kLogQuota.value);
-  cfg_.fifo_bytes = def_gb(cfg_.fifo_bytes, params::kLogFifoThreshold.value);
-  cfg_.incident_cap_bytes = def_gb(cfg_.incident_cap_bytes, params::kLogIncidentCap.value);
+  cfg_.fifo_bytes = cfg_.fifo_bytes
+                      ? cfg_.fifo_bytes
+                      : static_cast<std::uint64_t>(params::kLogFifoThreshold.value * kGiga);
+  cfg_.incident_cap_bytes = cfg_.incident_cap_bytes
+                              ? cfg_.incident_cap_bytes
+                              : static_cast<std::uint64_t>(params::kLogIncidentCap.value * kGiga);
   ckpt_queue_ = std::make_unique<types::SpscQueue<T1Checkpoint, kCkptQueueCap>>();
   ckpt_scratch_ = std::make_unique<T1Checkpoint>();
-  tier2_rec_ring_.assign(cfg_.tier2_rec_cap, LogRecord{});
-  ckpt_ring_.assign(cfg_.tier2_ckpt_cap, T1Checkpoint{});
-  rec_head_ = rec_count_ = ckpt_head_ = ckpt_count_ = seg_count_ = inc_count_ = msg_seq_ =
-    next_seg_idx_ = next_inc_idx_ = 0U;
+  std::vector<LogRecord>(cfg_.tier2_rec_cap).swap(tier2_rec_ring_);
+  std::vector<T1Checkpoint>(cfg_.tier2_ckpt_cap).swap(ckpt_ring_);
+  rec_total_ = ckpt_total_ = 0U;
+  seg_count_ = inc_count_ = msg_seq_ = next_seg_idx_ = next_inc_idx_ = 0U;
   inc_cap_warn_ = seg_has_time_ = false;
   (void)scan_dir(cfg_.output_dir, "seg", "", nullptr, &next_seg_idx_);
   (void)scan_dir(cfg_.output_dir + "/incidents", "inc", "", nullptr, &next_inc_idx_);
   drop_count_ = io_error_count_ = 0U;
   has_inc_ = inc_pending_ = inc_claimed_ = false;
   last_rec_ns_.fill(INT64_MIN);
-  if (!open_new_segment(CoreTimeNs{0})) {
+  if (!open_new_segment(0)) {
     return ErrorCode::kDiskQuotaExceeded;
   }
   active_.store(true, std::memory_order_release);
@@ -172,12 +156,13 @@ bool FlightRecorder::stop() noexcept
   if (!active_.exchange(false, std::memory_order_acq_rel)) {
     return true;
   }
-  while (drain_step(last_fsync_ns_, cfg_.max_drain_batch) > 0U) {
+  while (drain_step(CoreTimeNs{last_fsync_ns_}, cfg_.max_drain_batch) > 0U || iw_.is_open()) {
   }
-  bool ok = !inc_pending_.load(std::memory_order_acquire) ||
-            dump_incident(CoreTimeNs{inc_trigger_ns_.load(std::memory_order_relaxed)});
-  ok = chk_io(io_error_count_, writer_.close()) && ok;
-  return ok && (io_error_count_.load(std::memory_order_relaxed) == 0U);
+  while (inc_pending_.load(std::memory_order_acquire) && step_incident(cfg_.max_drain_batch)) {
+  }
+  return chk_io(io_error_count_, writer_.close()) &&
+         !inc_pending_.load(std::memory_order_acquire) &&
+         (io_error_count_.load(std::memory_order_relaxed) == 0U);
 }
 // RT_HOT_BEGIN
 ErrorCode FlightRecorder::try_push_record(
@@ -220,13 +205,12 @@ void FlightRecorder::request_incident(std::uint16_t reason_code, CoreTimeNs t_tr
   inc_pending_.store(true, std::memory_order_release);
 }
 // RT_HOT_END
-bool FlightRecorder::open_new_segment(CoreTimeNs t_ns) noexcept
+bool FlightRecorder::open_new_segment(std::int64_t t_ns) noexcept
 {
   const std::string path = seg_path(cfg_.output_dir, "seg", next_seg_idx_);
   if (!chk_io(io_error_count_, open_mcap(writer_, path, cfg_.boot_header, nullptr))) {
     return false;
   }
-  cur_seg_path_ = path;
   seg_start_ns_ = last_fsync_ns_ = t_ns;
   seg_has_time_ = false;
   ++seg_count_;
@@ -236,14 +220,14 @@ bool FlightRecorder::open_new_segment(CoreTimeNs t_ns) noexcept
 bool FlightRecorder::emit_seg(
   std::uint16_t ch, std::int64_t t_ns, const void * ptr, std::size_t len) noexcept
 {
-  const bool due = seg_has_time_ && (t_ns - seg_start_ns_.ns()) >= cfg_.seg_max_ns;
+  const bool due = seg_has_time_ && (t_ns - seg_start_ns_) >= cfg_.seg_max_ns;
   if (
     (!writer_.is_open() || writer_.bytes_written() >= cfg_.seg_max_bytes || due) &&
-    !open_new_segment(CoreTimeNs{t_ns})) {
+    !open_new_segment(t_ns)) {
     return false;
   }
   if (!seg_has_time_) {
-    seg_start_ns_ = CoreTimeNs{t_ns};
+    seg_start_ns_ = t_ns;
     seg_has_time_ = true;
   }
   return chk_io(io_error_count_, writer_.write_message(ch, msg_seq_++, t_ns, ptr, len));
@@ -261,7 +245,7 @@ std::size_t FlightRecorder::drain_lane(std::size_t lane, std::size_t max_batch) 
       (void)emit_seg(rec.channel, rec.t_ns.ns(), rec.data.data(), rec.len);
     }
     if (!t3) {
-      ring_push(tier2_rec_ring_, rec_head_, rec_count_, rec);
+      tier2_rec_ring_[rec_total_++ % cfg_.tier2_rec_cap] = rec;
     }
   }
   return count;
@@ -275,62 +259,78 @@ std::size_t FlightRecorder::drain_step(CoreTimeNs now_ns, std::size_t max_batch)
   for (std::size_t cnt = 0U; cnt < kCkptQueueCap && ckpt_queue_ != nullptr &&
                              ckpt_queue_->try_pop(*ckpt_scratch_) == ErrorCode::kOk;
        ++cnt, ++count) {
-    (void)emit_seg(
-      ch_u16(LogChannel::kCheckpoint), ckpt_scratch_->t_ns.ns(), ckpt_scratch_.get(),
-      cp_payload_bytes(*ckpt_scratch_));
-    ring_push(ckpt_ring_, ckpt_head_, ckpt_count_, *ckpt_scratch_);
+    const auto & cp = *ckpt_scratch_;
+    (void)emit_seg(ch_u16(LogChannel::kCheckpoint), cp.t_ns.ns(), &cp, cp_payload_bytes(cp));
+    ckpt_ring_[ckpt_total_++ % cfg_.tier2_ckpt_cap] = cp;
   }
-  if (writer_.is_open() && (now_ns.ns() - last_fsync_ns_.ns()) >= cfg_.fsync_ns) {
+  if (writer_.is_open() && (now_ns.ns() - last_fsync_ns_) >= cfg_.fsync_ns) {
     (void)flush_and_fsync();
-    last_fsync_ns_ = now_ns;
+    last_fsync_ns_ = now_ns.ns();
   }
-  if (inc_pending_.load(std::memory_order_acquire)) {
-    const std::int64_t trig = inc_trigger_ns_.load(std::memory_order_relaxed);
-    const std::int64_t edge = trig + sec_to_ns(params::kTier2WindowAfter.value);
+  if (iw_.is_open()) {
+    (void)step_incident(max_batch);
+  }
+  else if (inc_pending_.load(std::memory_order_acquire)) {
+    const std::int64_t edge =
+      inc_trigger_ns_.load(std::memory_order_relaxed) + sec_to_ns(params::kTier2WindowAfter.value);
     if (
       now_ns.ns() >= edge && (queues_[0].empty() || last_rec_ns_[0] > edge) &&
       (queues_[1].empty() || last_rec_ns_[1] > edge)) {
-      (void)dump_incident(CoreTimeNs{trig});
+      (void)step_incident(max_batch);
     }
   }
   return count;
 }
 bool FlightRecorder::flush_and_fsync() noexcept
 {
-  return chk_io(io_error_count_, writer_.is_open() && writer_.fsync());
+  return chk_io(
+    io_error_count_, writer_.is_open() && writer_.fsync() && (!iw_.is_open() || iw_.fsync()));
 }
-bool FlightRecorder::dump_incident(CoreTimeNs trig_ns) noexcept
+bool FlightRecorder::step_incident(std::size_t max_batch) noexcept
 {
-  const std::string path = seg_path(cfg_.output_dir + "/incidents", "inc", next_inc_idx_);
-  const IncidentMeta inc{inc_reason_.load(std::memory_order_relaxed), trig_ns.ns()};
-  McapWriter iw;
-  if (!chk_io(io_error_count_, open_mcap(iw, path, cfg_.boot_header, &inc))) {
+  if (!iw_.is_open()) {
+    const std::int64_t trig = inc_trigger_ns_.load(std::memory_order_relaxed);
+    const std::string path = seg_path(cfg_.output_dir, "incidents/inc", next_inc_idx_);
+    const IncidentMeta inc{inc_reason_.load(std::memory_order_relaxed), trig};
+    if (!chk_io(io_error_count_, open_mcap(iw_, path, cfg_.boot_header, &inc))) {
+      return false;
+    }
+    const std::int64_t w0 = trig - sec_to_ns(params::kTier2WindowBefore.value);
+    std::int64_t best = INT64_MIN;
+    for (std::size_t idx = 0U; idx < std::min<std::size_t>(ckpt_total_, ckpt_ring_.size()); ++idx) {
+      best = (ckpt_ring_[idx].t_ns.ns() <= w0) ? std::max(best, ckpt_ring_[idx].t_ns.ns()) : best;
+    }
+    inc_t0_ = (best == INT64_MIN) ? w0 : best;
+    inc_t1_ = trig + sec_to_ns(params::kTier2WindowAfter.value);
+    inc_rec_end_ = rec_total_;
+    inc_ckpt_end_ = ckpt_total_;
+    inc_rec_cur_ = inc_ckpt_cur_ = inc_seq_ = 0U;
+    inc_ok_ = true;
+  }
+  std::size_t done = 0U;
+  auto emit = [&](std::uint16_t ch, std::int64_t t_ns, const void * ptr, std::size_t len) {
+    if (t_ns >= inc_t0_ && t_ns <= inc_t1_) {
+      inc_ok_ = iw_.write_message(ch, inc_seq_++, t_ns, ptr, len) && inc_ok_;
+      ++done;
+    }
+  };
+  inc_rec_cur_ = std::max(inc_rec_cur_, rbase(rec_total_, cfg_.tier2_rec_cap));
+  for (; inc_rec_cur_ < inc_rec_end_ && done < max_batch; ++inc_rec_cur_) {
+    const auto & rec = tier2_rec_ring_[inc_rec_cur_ % cfg_.tier2_rec_cap];
+    emit(rec.channel, rec.t_ns.ns(), rec.data.data(), rec.len);
+  }
+  inc_ckpt_cur_ = std::max(inc_ckpt_cur_, rbase(ckpt_total_, cfg_.tier2_ckpt_cap));
+  for (; inc_ckpt_cur_ < inc_ckpt_end_ && done < max_batch; ++inc_ckpt_cur_) {
+    const auto & cp = ckpt_ring_[inc_ckpt_cur_ % cfg_.tier2_ckpt_cap];
+    emit(ch_u16(LogChannel::kCheckpoint), cp.t_ns.ns(), &cp, cp_payload_bytes(cp));
+  }
+  if (inc_rec_cur_ < inc_rec_end_ || inc_ckpt_cur_ < inc_ckpt_end_) {
+    return true;
+  }
+  if (!chk_io(io_error_count_, iw_.close() && inc_ok_)) {
     return false;
   }
-  const auto t0 = window_start(
-    ckpt_ring_, ckpt_count_, trig_ns.ns() - sec_to_ns(params::kTier2WindowBefore.value));
-  const auto t1 = trig_ns.ns() + sec_to_ns(params::kTier2WindowAfter.value);
-  std::uint32_t seq = 0U;
-  bool ok = true;
-  const std::size_t rs = (rec_count_ == cfg_.tier2_rec_cap) ? rec_head_ : 0U;
-  for (std::size_t idx = 0U; idx < rec_count_; ++idx) {
-    const LogRecord & r = tier2_rec_ring_[(rs + idx) % cfg_.tier2_rec_cap];
-    if (r.t_ns.ns() >= t0 && r.t_ns.ns() <= t1) {
-      ok = iw.write_message(r.channel, seq++, r.t_ns.ns(), r.data.data(), r.len) && ok;
-    }
-  }
-  const auto cp_ch = ch_u16(LogChannel::kCheckpoint);
-  const std::size_t cs = (ckpt_count_ == cfg_.tier2_ckpt_cap) ? ckpt_head_ : 0U;
-  for (std::size_t idx = 0U; idx < ckpt_count_; ++idx) {
-    const T1Checkpoint & cp = ckpt_ring_[(cs + idx) % cfg_.tier2_ckpt_cap];
-    if (cp.t_ns.ns() >= t0 && cp.t_ns.ns() <= t1) {
-      ok = iw.write_message(cp_ch, seq++, cp.t_ns.ns(), &cp, cp_payload_bytes(cp)) && ok;
-    }
-  }
-  if (!chk_io(io_error_count_, iw.close() && ok)) {
-    return false;
-  }
-  last_inc_ns_.store(trig_ns.ns(), std::memory_order_release);
+  last_inc_ns_.store(inc_trigger_ns_.load(std::memory_order_relaxed), std::memory_order_release);
   has_inc_.store(true, std::memory_order_release);
   inc_pending_.store(false, std::memory_order_release);
   inc_claimed_.store(false, std::memory_order_release);
@@ -341,10 +341,13 @@ bool FlightRecorder::dump_incident(CoreTimeNs trig_ns) noexcept
 std::uint32_t FlightRecorder::enforce_quota() noexcept
 {
   const std::string inc_dir = cfg_.output_dir + "/incidents";
+  const std::string cur = (writer_.is_open() && next_seg_idx_ > 0U)
+                            ? seg_path(cfg_.output_dir, "seg", next_seg_idx_ - 1U)
+                            : "";
   std::uint64_t inc_b = scan_dir(inc_dir, nullptr, "", nullptr);
-  std::uint64_t total = scan_dir(cfg_.output_dir, nullptr, cur_seg_path_, nullptr) + inc_b;
+  std::uint64_t total = scan_dir(cfg_.output_dir, nullptr, cur, nullptr) + inc_b;
   std::uint32_t del = (cfg_.fifo_bytes > 0U && total >= cfg_.fifo_bytes)
-                        ? prune_dir(cfg_.output_dir, total, cfg_.fifo_bytes, cur_seg_path_)
+                        ? prune_dir(cfg_.output_dir, total, cfg_.fifo_bytes, cur)
                         : 0U;
   inc_cap_warn_ = (cfg_.incident_cap_bytes > 0U && inc_b >= cfg_.incident_cap_bytes);
   return inc_cap_warn_ ? (del + prune_dir(inc_dir, inc_b, cfg_.incident_cap_bytes, "")) : del;

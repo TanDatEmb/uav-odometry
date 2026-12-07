@@ -15,6 +15,7 @@
 #include <thread>
 #include <vector>
 
+#include "fr_test_util.hpp"
 #include "odom_core/log/flight_recorder.hpp"
 #include "odom_core/types/params_generated.hpp"
 
@@ -22,58 +23,13 @@ namespace
 {
 
 using namespace uav_odom::log;
+using TempDir = fr_util::TmpDir;
 using uav_odom::types::CoreTimeNs;
 using uav_odom::types::ErrorCode;
 
-BootHeader valid_boot_header()
-{
-  BootHeader h{};
-  h.git_commit = "deadbeef";
-  h.build_flags = "-O2 -fno-exceptions";
-  h.cpu_arch = "x86_64";
-  h.airframe_id = "quad_x_500";
-  h.lidar_serial = "MID360S_001";
-  h.body_mask_sha256 = "abc123";
-  h.extrinsics_sha256 = "def456";
-  h.m15_config_sha256 = "ghi789";
-  h.px4_config_sha256 = "jkl012";
-  h.git_dirty = false;
-  h.origin_lat_deg = 21.0285;
-  h.origin_alt_m = 15.0;
-  h.origin_gamma_mps2 = 9.7867;
-  return h;
-}
-
-class TempDir
-{
-public:
-  explicit TempDir(const std::string & tag)
-  {
-    path_ =
-      std::filesystem::temp_directory_path() / ("wp07_fr_" + tag + "_" + std::to_string(getpid()));
-    std::filesystem::remove_all(path_);
-    std::filesystem::create_directories(path_);
-  }
-  ~TempDir() { std::filesystem::remove_all(path_); }
-  [[nodiscard]] const std::filesystem::path & path() const noexcept { return path_; }
-
-private:
-  std::filesystem::path path_;
-};
-
-std::uint64_t read_u64_le(const std::uint8_t * ptr)
-{
-  std::uint64_t val = 0U;
-  for (std::size_t idx = 0U; idx < 8U; ++idx) {
-    val |= static_cast<std::uint64_t>(ptr[idx]) << (8U * idx);
-  }
-  return val;
-}
-
-std::uint16_t read_u16_le(const std::uint8_t * ptr)
-{
-  return static_cast<std::uint16_t>(ptr[0]) | (static_cast<std::uint16_t>(ptr[1]) << 8U);
-}
+BootHeader valid_boot_header() { return fr_util::valid_hdr(); }
+std::uint64_t read_u64_le(const std::uint8_t * ptr) { return fr_util::u64_le(ptr); }
+std::uint16_t read_u16_le(const std::uint8_t * ptr) { return fr_util::u16_le(ptr); }
 
 std::vector<std::uint8_t> read_file_bytes(const std::filesystem::path & p)
 {
@@ -349,6 +305,69 @@ TEST(M16FlightRecorder, Kill9PreservesPreKillMcap)
   ASSERT_GE(raw.size(), 64U);
   EXPECT_EQ(std::string(raw.begin(), raw.begin() + 8), std::string("\x89MCAP0\r\n", 8U));
   EXPECT_NE(std::string(raw.begin(), raw.end()).find("MID360S_001"), std::string::npos);
+}
+
+TEST(M16FlightRecorder, RestartShrinksRetainedRingCapacity)
+{
+  TempDir dir("shrink_ram");
+  auto rec = std::make_unique<FlightRecorder>();
+  RecorderConfig big{};
+  big.output_dir = dir.path().string();
+  big.boot_header = valid_boot_header();
+  big.tier2_rec_cap = 64000U;
+  big.tier2_ckpt_cap = 120U;
+  ASSERT_EQ(rec->start(big), ErrorCode::kOk);
+  EXPECT_GT(rec->allocated_tier2_ram_bytes(), FlightRecorder::full_tier2_ram_bytes());
+
+  RecorderConfig def{};
+  def.output_dir = dir.path().string();
+  def.boot_header = valid_boot_header();
+  ASSERT_EQ(rec->start(def), ErrorCode::kOk);
+  EXPECT_EQ(rec->allocated_tier2_ram_bytes(), FlightRecorder::full_tier2_ram_bytes());
+  EXPECT_TRUE(rec->stop());
+}
+
+TEST(M16FlightRecorder, IncrementalIncidentServicesFsync)
+{
+  TempDir dir("inc_fsync");
+  auto rec = std::make_unique<FlightRecorder>();
+  RecorderConfig cfg{};
+  cfg.output_dir = dir.path().string();
+  cfg.boot_header = valid_boot_header();
+  cfg.tier2_rec_cap = 256U;
+  cfg.tier2_ckpt_cap = 2U;
+  cfg.max_drain_batch = 16U;
+  cfg.fsync_ns = 100'000'000LL;
+  ASSERT_EQ(rec->start(cfg), ErrorCode::kOk);
+
+  const std::array<std::uint8_t, 8> p{6U};
+  for (int idx = 1; idx <= 96; ++idx) {
+    const CoreTimeNs t{static_cast<std::int64_t>(idx) * 40'000'000LL};
+    ASSERT_EQ(
+      rec->try_push_record(ProducerLane::kT2, LogChannel::kTier2Imu, t, p.data(), p.size()),
+      ErrorCode::kOk);
+    if ((idx % 16) == 0) {
+      (void)rec->drain_once(t);
+    }
+  }
+  rec->request_incident(5U, CoreTimeNs{5'000'000'000LL});
+  for (int step = 0; step < 3; ++step) {
+    const CoreTimeNs now{15'050'000'000LL + (step * 50'000'000LL)};
+    ASSERT_EQ(
+      rec->try_push_record(ProducerLane::kT1, LogChannel::kT1, now, p.data(), p.size()),
+      ErrorCode::kOk);
+    EXPECT_EQ(rec->drain_once(now), 1U);
+    EXPECT_EQ(rec->incident_count(), 0U);
+  }
+  const auto inc_path = dir.path() / "incidents" / "inc_0000.mcap";
+  EXPECT_EQ(fr_util::read_mcap_msgs(inc_path).size(), 48U);
+  for (int step = 3; step < 7; ++step) {
+    EXPECT_EQ(rec->drain_once(CoreTimeNs{15'050'000'000LL + (step * 50'000'000LL)}), 0U);
+  }
+  EXPECT_EQ(rec->incident_count(), 1U);
+  EXPECT_EQ(rec->io_error_count(), 0U);
+  EXPECT_EQ(fr_util::read_mcap_msgs(inc_path).size(), 96U);
+  EXPECT_TRUE(rec->stop());
 }
 
 }  // namespace
