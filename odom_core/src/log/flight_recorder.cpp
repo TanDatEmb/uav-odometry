@@ -103,6 +103,10 @@ bool FlightRecorder::stop() noexcept
          (drain_step(CoreTimeNs{last_fsync_ns_}) > 0U ||
           (inc_pending_.load(std::memory_order_acquire) && step_incident(last_fsync_ns_)))) {
   }
+  if (inc_writer_.is_open()) {  // abandoned mid-export: never carry its cursors into a restart
+    (void)inc_writer_.close();
+    io_error_count_.fetch_add(1U, std::memory_order_relaxed);  // abandoned export is a failure
+  }
   return chk_io(io_error_count_, writer_.close()) &&
          !inc_pending_.load(std::memory_order_acquire) &&
          (io_error_count_.load(std::memory_order_relaxed) == 0U);

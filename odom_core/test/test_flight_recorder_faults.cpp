@@ -26,6 +26,7 @@ namespace
 std::atomic<int> g_readdir_calls_until_fail{-1};  // < 0: never fail
 std::atomic<int> g_incident_fsyncs{0};
 std::atomic<bool> g_fail_even_incident_fsync{false};  // header sync ok, close sync fails
+std::atomic<int> g_fail_nth_incident_fsync{-1};       // fail only this 1-based incident fsync
 std::atomic<int> g_stat_mcap_until_fail{-1};          // < 0: never fail
 
 bool fd_is_incident(int fd)
@@ -55,7 +56,7 @@ extern "C" int fsync(int fd)
   static const auto real = reinterpret_cast<Fn>(dlsym(RTLD_NEXT, "fsync"));
   if (fd_is_incident(fd)) {
     const int nth = g_incident_fsyncs.fetch_add(1) + 1;
-    if (g_fail_even_incident_fsync.load() && (nth % 2) == 0) {
+    if ((g_fail_even_incident_fsync.load() && (nth % 2) == 0) || nth == g_fail_nth_incident_fsync) {
       errno = EIO;
       return -1;
     }
@@ -283,6 +284,44 @@ TEST(FlightRecorderInteractionDeathTest, StopEndsWhenIncidentCloseFails)
       std::_Exit(!stopped_clean ? 0 : 2);
     },
     ::testing::ExitedWithCode(0), "");
+}
+
+int open_incident_fds()
+{
+  int found = 0;
+  for (const auto & ent : fs::directory_iterator("/proc/self/fd")) {
+    std::error_code ec;
+    const auto target = fs::read_symlink(ent.path(), ec).string();
+    found += (!ec && target.find("/incidents/") != std::string::npos) ? 1 : 0;
+  }
+  return found;
+}
+
+TEST(FlightRecorderInteraction, StopClosesAbandonedIncident)
+{
+  TmpDir dir("stop_abandon");
+  FlightRecorder rec;
+  RecorderConfig cfg{};
+  cfg.output_dir = dir.path().string();
+  cfg.boot_header = valid_hdr();
+  cfg.tier2_rec_cap = 64U;
+  cfg.tier2_ckpt_cap = 2U;
+  cfg.max_drain_batch = 1U;
+  ASSERT_EQ(rec.start(cfg), ErrorCode::kOk);
+  const std::array<std::uint8_t, 8> payload{5U};
+  for (int idx = 1; idx <= 4; ++idx) {
+    ASSERT_EQ(
+      rec.try_push_record(
+        ProducerLane::kT2, LogChannel::kTier2Imu,
+        CoreTimeNs{static_cast<std::int64_t>(idx) * 500'000'000LL}, payload.data(), payload.size()),
+      ErrorCode::kOk);
+  }
+  rec.request_incident(9U, CoreTimeNs{2'000'000'000LL});
+  g_incident_fsyncs = 0;
+  g_fail_nth_incident_fsync = 2;  // header sync ok, first close sync fails
+  EXPECT_FALSE(rec.stop());
+  g_fail_nth_incident_fsync = -1;
+  EXPECT_EQ(open_incident_fds(), 0) << "stop() left an incident writer open";
 }
 
 TEST(FlightRecorderInteraction, SecondIncidentAfterCooldown)
