@@ -1,0 +1,173 @@
+"""Golden and must-fail tests for the odom_sim harness (F15, N7, WP-M0-09 cases M1-M3, M5)."""
+import json
+import pathlib
+import tempfile
+import unittest
+
+import yaml
+
+from odom_sim.harness import self_check
+from odom_sim.harness.harness import Harness, HarnessRefused, batch_verdict
+from odom_sim.harness.prechecks import param_readback_check, stale_process_check
+from odom_sim.harness.run_lock import RunLock, RunLockBusy
+
+
+class NoLock:
+    """Broken variant: never refuses."""
+
+    def __init__(self, path) -> None:
+        pass
+
+    def acquire(self, run_id):
+        return None
+
+    def release(self) -> None:
+        pass
+
+
+class ReuseDirHarness(Harness):
+    """Broken variant: writes the new run into the previous run directory."""
+    _prev = None
+
+    def _mark_previous_invalid(self, run_id):
+        self._prev = self.root / 'runs' / str(run_id) if run_id else None
+
+    def _new_run_dir(self, run_id):
+        return self._prev if self._prev else super()._new_run_dir(run_id)
+
+
+class DeafHarness(Harness):
+    """Broken variant: never notices a silent stream."""
+
+    def check(self, sim_s, wall_s):
+        return True
+
+
+class SwallowHarness(Harness):
+    """Broken variant: hides write errors."""
+
+    def _save(self):
+        try:
+            super()._save()
+        except OSError:
+            pass
+
+
+def make(cls=Harness, **fixed):
+    return lambda root, **kw: cls(root, **{**fixed, **kw})
+
+
+class SelfCheckTest(unittest.TestCase):
+    def test_real_harness_passes_every_check(self):
+        for check in (self_check.check_overlap, self_check.check_crash_restart,
+                      self_check.check_dead_stream, self_check.check_batch_write_error):
+            with self.subTest(check=check.__name__):
+                self.assertEqual(check(make()), [])
+
+    def test_overlap_check_fails_without_lock(self):
+        self.assertTrue(self_check.check_overlap(make(lock_factory=NoLock)))
+
+    def test_crash_check_fails_when_directory_reused(self):
+        self.assertTrue(self_check.check_crash_restart(make(ReuseDirHarness)))
+
+    def test_dead_stream_check_fails_without_heartbeat_check(self):
+        self.assertTrue(self_check.check_dead_stream(make(DeafHarness)))
+
+    def test_batch_check_fails_when_write_error_swallowed(self):
+        self.assertTrue(self_check.check_batch_write_error(make(SwallowHarness)))
+
+
+class HarnessTest(unittest.TestCase):
+    def setUp(self):
+        self.root = pathlib.Path(tempfile.mkdtemp(prefix='odom_sim_test_'))
+
+    def test_run_records_seed_commit_versions_and_walks_states(self):
+        harness = Harness(self.root)
+        run_dir = harness.start('abc', 7, 0.0, versions={'px4': 'deadbeef'})
+        meta = json.loads((run_dir / 'run.json').read_text())
+        self.assertEqual((meta['state'], meta['seed'], meta['commit']), ('RUNNING', 7, 'abc'))
+        self.assertEqual(meta['versions'], {'px4': 'deadbeef'})
+        self.assertEqual(harness.finish(True), 'PASS')
+        self.assertEqual(json.loads((run_dir / 'run.json').read_text())['state'], 'UNLOCKED')
+
+    def test_failed_criterion_gives_fail_not_invalid(self):
+        harness = Harness(self.root)
+        harness.start('abc', 1, 0.0)
+        self.assertEqual(harness.finish(False), 'FAIL')
+
+    def test_heartbeat_timeout_boundary_in_sim_time(self):
+        harness = Harness(self.root)
+        harness.start('abc', 1, 0.0)
+        harness.add_stream('ev', 0.0)
+        self.assertTrue(harness.check(1.0, 0.0))  # exactly harness_heartbeat_timeout: still valid
+        self.assertFalse(harness.check(1.01, 0.0))
+        self.assertEqual(harness.state, 'INVALID')
+        self.assertEqual(harness.finish(True), 'INVALID')
+
+    def test_px4_hang_timeout_counts_from_process_start(self):
+        harness = Harness(self.root)
+        harness.start('abc', 1, 100.0)
+        self.assertTrue(harness.check(0.0, 160.0))
+        self.assertFalse(harness.check(0.0, 160.5))
+        harness = Harness(self.root)
+        harness.start('abc', 2, 100.0)
+        harness.px4_response(150.0)
+        self.assertTrue(harness.check(0.0, 209.0))
+
+    def test_invalid_run_releases_lock_for_next_run(self):
+        harness = Harness(self.root)
+        harness.start('abc', 1, 0.0)
+        harness.invalidate('test')
+        nxt = Harness(self.root)
+        nxt.start('abc', 2, 0.0)
+        self.assertEqual(nxt.finish(True), 'PASS')
+
+    def test_precheck_failure_refuses_and_marks_invalid(self):
+        harness = Harness(self.root, prechecks=[lambda: 'px4 running'])
+        with self.assertRaises(HarnessRefused):
+            harness.start('abc', 1, 0.0)
+        self.assertEqual(harness.state, 'INVALID')
+        Harness(self.root).start('abc', 2, 0.0)  # lock was released
+
+    def test_stale_process_probe(self):
+        proc = self.root / 'proc'
+        (proc / '123').mkdir(parents=True)
+        (proc / '123' / 'comm').write_text('px4\n')
+        (proc / '124').mkdir()
+        (proc / '124' / 'comm').write_text('bash\n')
+        self.assertIn('px4(123)', stale_process_check(proc_root=proc)())
+        (proc / '123' / 'comm').write_text('bash\n')
+        self.assertIsNone(stale_process_check(proc_root=proc)())
+
+    def test_param_readback_mismatch_and_unreadable(self):
+        self.assertIsNone(param_readback_check({'A': 1.0}, lambda k: 1.0)())
+        self.assertIn('A', param_readback_check({'A': 1.0}, lambda k: 2.0)())
+        self.assertIn('A', param_readback_check({'A': 1.0}, lambda k: None)())
+
+    def test_timeout_params_fail_closed_when_unset(self):
+        path = self.root / 'params.yaml'
+        path.write_text(yaml.safe_dump({'params': [
+            {'name': 'harness_heartbeat_timeout', 'value': None, 'status': 'TREO'}]}))
+        with self.assertRaises(ValueError):
+            Harness(self.root, params_path=path)
+
+
+class BatchAndLockTest(unittest.TestCase):
+    def test_batch_verdicts(self):
+        self.assertEqual(batch_verdict(['PASS'] * 22, 22), 'PASS')
+        self.assertEqual(batch_verdict(['PASS'] * 21 + ['FAIL'], 22), 'FAIL')
+        self.assertEqual(batch_verdict(['PASS'] * 21 + ['INVALID'], 22), 'INVALID')
+        self.assertEqual(batch_verdict(['PASS'] * 21, 22), 'INVALID')  # a missing run
+
+    def test_lock_busy_then_free(self):
+        path = pathlib.Path(tempfile.mkdtemp()) / 'x.lock'
+        first, second = RunLock(path), RunLock(path)
+        self.assertIsNone(first.acquire('r1'))
+        with self.assertRaises(RunLockBusy):
+            second.acquire('r2')
+        first.release()
+        self.assertIsNone(second.acquire('r2'))
+
+
+if __name__ == '__main__':
+    unittest.main()
