@@ -45,6 +45,20 @@ body:
       description: Cite impacted IDs in docs/se/registers.yaml (REQ/ASM/BDG/HAZ) and affected ICD rows; state "N/A (trivial change)" only for minor formatting/doc fixes.
     validations:
       required: true
+  - type: textarea
+    id: design_snapshot
+    attributes:
+      label: Design/complexity snapshot
+      description: >-
+        Required when the WP has any of: two or more concurrent actors or threads; start, stop,
+        restart or reconfigure transitions; queues or backpressure; storage or I/O error paths;
+        rate, size or unit arithmetic near a budget; interacting deadlines. Then write: who owns
+        which responsibility; producers, consumers and backpressure; states and restart
+        transitions; resource and deadline budgets with units; failure, containment and retry
+        paths; 3-5 combined worst-case must-fail scenarios. Otherwise write "not applicable:
+        <reason>" in one line.
+    validations:
+      required: true
   - type: dropdown
     id: verify
     attributes:
