@@ -1,5 +1,6 @@
 // Tests for McapWriter (M16, F16): Boot Header rejection, incident metadata, and kill -9 survival.
 #include <gtest/gtest.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -20,8 +21,8 @@ namespace
 using namespace uav_odom::log;
 using uav_odom::types::ErrorCode;
 
-constexpr std::size_t kMagicLen = 8U, kRecHdrLen = 9U, kByteBits = 8U;
-constexpr std::uint8_t kOpHdr = 0x01U, kOpChan = 0x04U, kOpMsg = 0x05U, kOpMeta = 0x0FU;
+constexpr std::size_t kMagicLen = 8U, kRecHdrLen = 9U, kByteBits = 8U, kFsizeBumpBytes = 10U;
+constexpr std::uint8_t kOpHdr = 0x01U, kOpChan = 0x04U, kOpMsg = 0x05U, kOpMeta = 0x0CU;
 constexpr std::int64_t kT1SecNs = 1'000'000'000LL, kT2SecNs = 2'000'000'000LL,
                        kTIncNs = 25'000'000'000LL, kTIncMsgNs = 20'000'000'000LL;
 constexpr double kTestLatDeg = 21.0285, kTestAltM = 15.0, kTestGammaMps2 = 9.7867;
@@ -201,6 +202,46 @@ TEST(M16McapWriter, Kill9PreservesSyncedPreKillMcap)
     std::string(raw.begin(), raw.begin() + kMagicLen), std::string("\x89MCAP0\r\n", kMagicLen));
   EXPECT_TRUE(has_required_prekill_records(raw));
   EXPECT_NE(std::string(raw.begin(), raw.end()).find("MID360S_001"), std::string::npos);
+}
+
+TEST(M16McapWriter, RecoversFromPartialWriteFailure)
+{
+  TempDir dir("fsize");
+  const auto seg_path = dir.path() / "partial.mcap";
+  const McapChannelDef ch{1U, "/odom/t1", "raw"};
+  McapWriter writer;
+  ASSERT_EQ(writer.open(seg_path.string(), valid_boot_header(), &ch, 1U), ErrorCode::kOk);
+  const std::array<std::uint8_t, kMagicLen> p0{1U, 2U, 3U};
+  ASSERT_TRUE(writer.write_message(1U, 0U, kT1SecNs, p0.data(), p0.size()));
+
+  struct sigaction ignore_act
+  {
+  };
+  struct sigaction old_act
+  {
+  };
+  ignore_act.sa_handler = SIG_IGN;
+  ASSERT_EQ(sigaction(SIGXFSZ, &ignore_act, &old_act), 0);
+  struct rlimit old_lim
+  {
+  };
+  ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &old_lim), 0);
+  const std::array<std::uint8_t, kFsizeBumpBytes * 4U> p_big{};
+  struct rlimit tight_lim
+  {
+    writer.bytes_written() + kFsizeBumpBytes, old_lim.rlim_max
+  };
+  ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &tight_lim), 0);
+  EXPECT_FALSE(writer.write_message(1U, 1U, kT2SecNs, p_big.data(), p_big.size()));
+  EXPECT_EQ(setrlimit(RLIMIT_FSIZE, &old_lim), 0);
+  EXPECT_EQ(sigaction(SIGXFSZ, &old_act, nullptr), 0);
+
+  ASSERT_TRUE(writer.is_open());
+  ASSERT_TRUE(writer.write_message(1U, 2U, kT2SecNs, p0.data(), p0.size()));
+  writer.close();
+  const auto raw = read_file_bytes(seg_path);
+  EXPECT_EQ(raw.size(), writer.bytes_written());
+  EXPECT_TRUE(has_required_prekill_records(raw));
 }
 
 }  // namespace

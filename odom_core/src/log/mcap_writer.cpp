@@ -15,19 +15,15 @@ namespace uav_odom::log
 namespace
 {
 
-constexpr std::uint8_t kOpHeader = 0x01U, kOpFooter = 0x02U, kOpChannel = 0x04U;
-constexpr std::uint8_t kOpMessage = 0x05U, kOpDataEnd = 0x0EU, kOpMetadata = 0x0FU;
+constexpr std::uint8_t kOpHeader = 0x01U, kOpFooter = 0x02U, kOpChannel = 0x04U, kOpMessage = 0x05U,
+                       kOpMetadata = 0x0CU, kOpDataEnd = 0x0FU;
 constexpr std::size_t kMagicLen = 8U, kRecHdrLen = 9U, kMsgHdrLen = 22U, kDataEndLen = 4U;
 constexpr std::size_t kFooterLen = 20U, kNumBufCap = 64U, kByteBits = 8U, kDwordBytes = 4U;
 constexpr std::uint32_t kCrcPoly = 0xEDB88320U, kCrcInit = 0xFFFFFFFFU, kByteMask = 0xFFU;
 constexpr mode_t kFileMode = 0644;
 constexpr std::uint8_t kMagic[kMagicLen] = {0x89U, 'M', 'C', 'A', 'P', '0', '\r', '\n'};
 
-struct KvPair
-{
-  const char * key{""};
-  std::string val{};
-};
+using KvList = std::vector<std::pair<const char *, std::string>>;
 
 [[nodiscard]] std::uint32_t crc_step(
   std::uint32_t crc, const std::uint8_t * ptr, std::size_t len) noexcept
@@ -100,7 +96,7 @@ bool emit_rec(
 }
 
 bool emit_meta(
-  int fd, const char * name, const std::vector<KvPair> & kvs, std::uint32_t & crc,
+  int fd, const char * name, const KvList & kvs, std::uint32_t & crc,
   std::uint64_t & bytes) noexcept
 {
   std::vector<std::uint8_t> rec;
@@ -108,8 +104,8 @@ bool emit_meta(
   const std::size_t lp = rec.size();
   app_le(rec, static_cast<std::uint32_t>(0U));
   for (const auto & item : kvs) {
-    app_str(rec, item.key, std::strlen(item.key));
-    app_str(rec, item.val.data(), item.val.size());
+    app_str(rec, item.first, std::strlen(item.first));
+    app_str(rec, item.second.data(), item.second.size());
   }
   std::size_t pos = lp;
   put_le(rec.data(), pos, static_cast<std::uint32_t>(rec.size() - lp - kDwordBytes));
@@ -130,7 +126,7 @@ std::string fmt_dbl(const char * fmt, double val)
 bool write_boot_meta(
   int fd, const BootHeader & h, std::uint32_t & crc, std::uint64_t & bytes) noexcept
 {
-  const std::vector<KvPair> kvs{
+  const KvList kvs{
     {"git_commit", h.git_commit},
     {"build_flags", h.build_flags},
     {"cpu_arch", h.cpu_arch},
@@ -211,9 +207,9 @@ types::ErrorCode McapWriter::open(
   std::vector<std::uint8_t> hdr;
   app_str(hdr, "", 0U);
   app_str(hdr, "uav_odom", sizeof("uav_odom") - 1U);
-  std::uint32_t crc = 0U;
+  std::uint32_t crc = crc_step(0U, kMagic, kMagicLen);
   std::uint64_t bytes = kMagicLen + kRecHdrLen + hdr.size();
-  const bool ok = write_all(fd, kMagic, kMagicLen) && emit_rec(fd, kOpHeader, hdr, nullptr) &&
+  const bool ok = write_all(fd, kMagic, kMagicLen) && emit_rec(fd, kOpHeader, hdr, &crc) &&
                   write_boot_meta(fd, header, crc, bytes) &&
                   (incident == nullptr || write_incident_meta(fd, *incident, crc, bytes)) &&
                   write_channels(fd, channels, channel_count, crc, bytes) && (::fsync(fd) == 0);
@@ -243,6 +239,11 @@ bool McapWriter::write_message(
   put_le(hdr, pos, static_cast<std::uint64_t>(log_time_ns));
   put_le(hdr, pos, static_cast<std::uint64_t>(log_time_ns));
   if (!write_all(fd_, hdr, sizeof(hdr)) || (len > 0U && !write_all(fd_, data, len))) {
+    const auto off = static_cast<off_t>(bytes_written_);
+    if (::ftruncate(fd_, off) != 0 || ::lseek(fd_, off, SEEK_SET) != off) {
+      ::close(fd_);
+      fd_ = -1;
+    }
     return false;
   }
   data_crc_ =

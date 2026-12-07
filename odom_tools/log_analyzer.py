@@ -61,14 +61,15 @@ def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | Non
     if len(raw) < len(MAGIC) or raw[:len(MAGIC)] != MAGIC:
         return {'valid': False, 'errors': ['missing or invalid leading MCAP0 magic'], 'total_messages': 0}
 
-    pos, saw_header, saw_footer, truncated = len(MAGIC), False, False, False
-    data_start, data_end, crc_expected = pos, None, None
+    pos, saw_header, saw_footer, saw_trailing_magic, truncated = len(MAGIC), False, False, False, False
+    data_end, crc_expected = None, None
     boot_hdr, inc_meta = None, None
     channels, msg_counts = {}, {}
     t_min, t_max, total_msgs = None, None, 0
 
     while pos < len(raw):
         if raw[pos:pos + len(MAGIC)] == MAGIC and pos + len(MAGIC) == len(raw):
+            saw_trailing_magic = True
             pos += len(MAGIC)
             break
         if pos + 9 > len(raw):
@@ -86,7 +87,7 @@ def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | Non
                 _, h_end = _read_str(body, h_cur)
                 if h_end != len(body):
                     raise ValueError('header length mismatch')
-                saw_header, data_start = True, pos
+                saw_header = True
             elif op == 0x02:
                 saw_footer = True
             elif op == 0x04:
@@ -101,9 +102,9 @@ def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | Non
                 total_msgs += 1
                 t_min = log_t if t_min is None else min(t_min, log_t)
                 t_max = log_t if t_max is None else max(t_max, log_t)
-            elif op == 0x0E:
-                data_end, crc_expected = rec_start, struct.unpack_from('<I', body, 0)[0]
             elif op == 0x0F:
+                data_end, crc_expected = rec_start, struct.unpack_from('<I', body, 0)[0]
+            elif op == 0x0C:
                 name, cur = _read_str(body, 0)
                 meta, _ = _read_map(body, cur)
                 if name == 'uav_odom.boot_header':
@@ -116,11 +117,11 @@ def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | Non
 
     if not saw_header:
         errors.append('missing MCAP Header record')
-    if not saw_footer:
+    if not (saw_footer and saw_trailing_magic):
         truncated = True
     _validate_boot_header(boot_hdr, errors)
     if data_end is not None and crc_expected is not None and crc_expected != 0:
-        actual_crc = zlib.crc32(raw[data_start:data_end]) & 0xFFFFFFFF
+        actual_crc = zlib.crc32(raw[:data_end]) & 0xFFFFFFFF
         if actual_crc != crc_expected:
             errors.append(f'DataEnd CRC32 mismatch: expected=0x{crc_expected:08x}, actual=0x{actual_crc:08x}')
     if inc_meta is not None:

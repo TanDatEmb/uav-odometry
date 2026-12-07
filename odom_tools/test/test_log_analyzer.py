@@ -31,14 +31,14 @@ def _build_mcap(boot: dict | None, msgs: list[tuple[int, int, bytes]], inc: dict
     hdr = _rec(0x01, _s('') + _s('uav_odom'))
     data = bytearray()
     if boot is not None:
-        data += _rec(0x0F, _s('uav_odom.boot_header') + _kv(boot))
+        data += _rec(0x0C, _s('uav_odom.boot_header') + _kv(boot))
     if inc is not None:
-        data += _rec(0x0F, _s('uav_odom.incident') + _kv(inc))
+        data += _rec(0x0C, _s('uav_odom.incident') + _kv(inc))
     data += _rec(0x04, struct.pack('<HH', 1, 0) + _s('/odom/t1') + _s('raw') + _kv({}))
     for seq, (ch, t_ns, payload) in enumerate(msgs):
         data += _rec(0x05, struct.pack('<HIQQ', ch, seq, t_ns, t_ns) + payload)
-    crc = zlib.crc32(bytes(data)) & 0xFFFFFFFF
-    end = _rec(0x0E, struct.pack('<I', crc))
+    crc = zlib.crc32(MAGIC + hdr + bytes(data)) & 0xFFFFFFFF
+    end = _rec(0x0F, struct.pack('<I', crc))
     ftr = _rec(0x02, struct.pack('<QQI', 0, 0, 0))
     return MAGIC + hdr + bytes(data) + end + ftr + MAGIC
 
@@ -63,6 +63,13 @@ class LogAnalyzerTest(unittest.TestCase):
             self.assertTrue(res_k['valid'], res_k)
             self.assertTrue(res_k['truncated_unclean_shutdown'])
             self.assertEqual(res_k['total_messages'], 2)
+
+            no_trail = pathlib.Path(tmp) / 'no_trail.mcap'
+            no_trail.write_bytes(raw[:-len(MAGIC)])
+            res_nt = analyze_mcap(no_trail)
+            self.assertTrue(res_nt['valid'], res_nt)
+            self.assertTrue(res_nt['truncated_unclean_shutdown'])
+            self.assertEqual(res_nt['total_messages'], 2)
 
     def test_must_fail_corrupted_boot_header_magic_and_crc(self):
         with tempfile.TemporaryDirectory() as tmp:
