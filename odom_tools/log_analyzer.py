@@ -9,7 +9,6 @@ REQUIRED_BOOT_FIELDS = (
     'origin_lat_deg', 'origin_alt_m', 'origin_gamma_mps2',
 )
 
-
 def _read_str(buf: bytes, pos: int) -> tuple[str, int]:
     if pos + 4 > len(buf):
         raise ValueError('truncated string header')
@@ -17,7 +16,6 @@ def _read_str(buf: bytes, pos: int) -> tuple[str, int]:
     if pos + 4 + n > len(buf):
         raise ValueError('truncated string body')
     return buf[pos + 4:pos + 4 + n].decode('utf-8', errors='replace'), pos + 4 + n
-
 
 def _read_map(buf: bytes, pos: int) -> tuple[dict[str, str], int]:
     if pos + 4 > len(buf):
@@ -35,7 +33,6 @@ def _read_map(buf: bytes, pos: int) -> tuple[dict[str, str], int]:
         raise ValueError('map length mismatch')
     return out, end
 
-
 def _validate_boot_header(boot: dict[str, str] | None, errors: list[str]) -> None:
     if boot is None:
         errors.append('missing uav_odom.boot_header metadata record')
@@ -52,7 +49,6 @@ def _validate_boot_header(boot: dict[str, str] | None, errors: list[str]) -> Non
             errors.append('invalid non-finite or non-positive origin in boot_header')
     except ValueError:
         errors.append('non-numeric origin fields in boot_header')
-
 
 def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | None = None) -> dict:
     """Parse an MCAP v0 file sequentially, validating Boot Header, CRC32, and incident window."""
@@ -102,6 +98,8 @@ def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | Non
                 total_msgs += 1
                 t_min = log_t if t_min is None else min(t_min, log_t)
                 t_max = log_t if t_max is None else max(t_max, log_t)
+            elif op == 0x06:
+                errors.append('unsupported MCAP Chunk record (op=0x06)')
             elif op == 0x0F:
                 data_end, crc_expected = rec_start, struct.unpack_from('<I', body, 0)[0]
             elif op == 0x0C:
@@ -146,14 +144,12 @@ def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | Non
         'truncated_unclean_shutdown': truncated, 'incident': inc_meta,
     }
 
-
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--input', required=True, type=pathlib.Path)
     out = analyze_mcap(ap.parse_args(argv).input)
     print(json.dumps(out, indent=2, sort_keys=True))
     return 0 if out['valid'] else 1
-
 
 if __name__ == '__main__':
     sys.exit(main())

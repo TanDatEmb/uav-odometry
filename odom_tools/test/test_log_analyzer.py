@@ -97,6 +97,16 @@ class LogAnalyzerTest(unittest.TestCase):
             bad_crc.write_bytes(bytes(raw))
             self.assertFalse(analyze_mcap(bad_crc)['valid'])
 
+            chunk_body = struct.pack('<QQQI', 0, 0, 0, 0) + _s('') + struct.pack('<Q', 0)
+            hdr = _rec(0x01, _s('') + _s('uav_odom'))
+            data = _rec(0x0C, _s('uav_odom.boot_header') + _kv(_valid_boot_meta())) + _rec(0x06, chunk_body)
+            crc = zlib.crc32(MAGIC + hdr + data) & 0xFFFFFFFF
+            chunked = pathlib.Path(tmp) / 'chunked.mcap'
+            chunked.write_bytes(MAGIC + hdr + data + _rec(0x0F, struct.pack('<I', crc)) + _rec(0x02, struct.pack('<QQI', 0, 0, 0)) + MAGIC)
+            res_chk = analyze_mcap(chunked)
+            self.assertFalse(res_chk['valid'])
+            self.assertTrue(any('Chunk' in err for err in res_chk['errors']))
+
     def test_incident_window_golden_and_must_fail_out_of_window(self):
         inc = {'reason_code': '7', 'trigger_ns': '25000000000'}
         ok_msgs = [(1, 5_000_000_000, b'a'), (1, 35_000_000_000, b'b')]

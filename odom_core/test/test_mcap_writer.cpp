@@ -138,7 +138,7 @@ TEST(M16McapWriter, WritesValidMcapAndIncidentMeta)
   EXPECT_TRUE(writer.write_message(1U, 0U, kT1SecNs, p0.data(), p0.size()));
   EXPECT_TRUE(writer.write_message(2U, 1U, kT2SecNs, p0.data(), p0.size()));
   EXPECT_TRUE(writer.fsync());
-  writer.close();
+  EXPECT_TRUE(writer.close());
   EXPECT_FALSE(writer.is_open());
 
   const auto raw = read_file_bytes(seg_path);
@@ -153,7 +153,7 @@ TEST(M16McapWriter, WritesValidMcapAndIncidentMeta)
     writer.open(inc_path.string(), valid_boot_header(), chans.data(), chans.size(), &inc),
     ErrorCode::kOk);
   EXPECT_TRUE(writer.write_message(1U, 0U, kTIncMsgNs, p0.data(), p0.size()));
-  writer.close();
+  EXPECT_TRUE(writer.close());
   const auto inc_raw = read_file_bytes(inc_path);
   const std::string inc_str(inc_raw.begin(), inc_raw.end());
   EXPECT_NE(inc_str.find("uav_odom.incident"), std::string::npos);
@@ -238,10 +238,53 @@ TEST(M16McapWriter, RecoversFromPartialWriteFailure)
 
   ASSERT_TRUE(writer.is_open());
   ASSERT_TRUE(writer.write_message(1U, 2U, kT2SecNs, p0.data(), p0.size()));
-  writer.close();
+  EXPECT_TRUE(writer.close());
   const auto raw = read_file_bytes(seg_path);
   EXPECT_EQ(raw.size(), writer.bytes_written());
   EXPECT_TRUE(has_required_prekill_records(raw));
+}
+
+TEST(M16McapWriter, CloseAndReopenReportSyncFailure)
+{
+  TempDir dir("close_err");
+  const auto seg1 = (dir.path() / "seg1.mcap").string();
+  const auto seg2 = (dir.path() / "seg2.mcap").string();
+  const McapChannelDef ch{1U, "/odom/t1", "raw"};
+  struct sigaction ignore_act
+  {
+  };
+  struct sigaction old_act
+  {
+  };
+  ignore_act.sa_handler = SIG_IGN;
+  ASSERT_EQ(sigaction(SIGXFSZ, &ignore_act, &old_act), 0);
+  struct rlimit old_lim
+  {
+  };
+  ASSERT_EQ(getrlimit(RLIMIT_FSIZE, &old_lim), 0);
+
+  McapWriter writer;
+  ASSERT_EQ(writer.open(seg1, valid_boot_header(), &ch, 1U), ErrorCode::kOk);
+  const std::uint64_t before = writer.bytes_written();
+  struct rlimit tight_lim
+  {
+    before, old_lim.rlim_max
+  };
+  ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &tight_lim), 0);
+  EXPECT_FALSE(writer.close());
+  EXPECT_FALSE(writer.is_open());
+  EXPECT_EQ(writer.bytes_written(), before);
+  EXPECT_EQ(setrlimit(RLIMIT_FSIZE, &old_lim), 0);
+
+  ASSERT_EQ(writer.open(seg1, valid_boot_header(), &ch, 1U), ErrorCode::kOk);
+  struct rlimit tight_lim2
+  {
+    writer.bytes_written(), old_lim.rlim_max
+  };
+  ASSERT_EQ(setrlimit(RLIMIT_FSIZE, &tight_lim2), 0);
+  EXPECT_EQ(writer.open(seg2, valid_boot_header(), &ch, 1U), ErrorCode::kDiskQuotaExceeded);
+  EXPECT_EQ(setrlimit(RLIMIT_FSIZE, &old_lim), 0);
+  EXPECT_EQ(sigaction(SIGXFSZ, &old_act, nullptr), 0);
 }
 
 }  // namespace

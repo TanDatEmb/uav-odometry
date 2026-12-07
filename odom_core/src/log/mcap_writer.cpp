@@ -146,11 +146,11 @@ bool write_boot_meta(
 bool write_incident_meta(
   int fd, const IncidentMeta & inc, std::uint32_t & crc, std::uint64_t & bytes) noexcept
 {
-  char rbuf[kNumBufCap]{}, tbuf[kNumBufCap]{};
-  std::snprintf(rbuf, sizeof(rbuf), "%u", inc.reason_code);
-  std::snprintf(tbuf, sizeof(tbuf), "%lld", static_cast<long long>(inc.trigger_ns));
   return emit_meta(
-    fd, "uav_odom.incident", {{"reason_code", rbuf}, {"trigger_ns", tbuf}}, crc, bytes);
+    fd, "uav_odom.incident",
+    {{"reason_code", std::to_string(inc.reason_code)},
+     {"trigger_ns", std::to_string(inc.trigger_ns)}},
+    crc, bytes);
 }
 
 bool write_channels(
@@ -175,7 +175,6 @@ bool write_channels(
 }
 
 }  // namespace
-
 bool BootHeader::is_valid() const noexcept
 {
   const bool strings_ok = !git_commit.empty() && !build_flags.empty() && !cpu_arch.empty() &&
@@ -186,13 +185,15 @@ bool BootHeader::is_valid() const noexcept
          std::isfinite(origin_gamma_mps2) && (origin_gamma_mps2 > 0.0);
 }
 
-McapWriter::~McapWriter() noexcept { close(); }
+McapWriter::~McapWriter() noexcept { (void)close(); }
 
 types::ErrorCode McapWriter::open(
   const std::string & path, const BootHeader & header, const McapChannelDef * channels,
   std::size_t channel_count, const IncidentMeta * incident) noexcept
 {
-  close();
+  if (!close()) {
+    return types::ErrorCode::kDiskQuotaExceeded;
+  }
   bytes_written_ = 0U;
   if (!header.is_valid()) {
     return types::ErrorCode::kBootHeaderInvalid;
@@ -254,22 +255,23 @@ bool McapWriter::write_message(
 
 bool McapWriter::fsync() noexcept { return (fd_ >= 0) && (::fsync(fd_) == 0); }
 
-void McapWriter::close() noexcept
+bool McapWriter::close() noexcept
 {
   if (fd_ < 0) {
-    return;
+    return true;
   }
   std::vector<std::uint8_t> end_body(kDataEndLen, 0U), ftr_body(kFooterLen, 0U);
   std::size_t pos = 0U;
   put_le(end_body.data(), pos, data_crc_);
-  if (
-    emit_rec(fd_, kOpDataEnd, end_body, nullptr) && emit_rec(fd_, kOpFooter, ftr_body, nullptr) &&
-    write_all(fd_, kMagic, kMagicLen)) {
+  const bool ok = emit_rec(fd_, kOpDataEnd, end_body, nullptr) &&
+                  emit_rec(fd_, kOpFooter, ftr_body, nullptr) &&
+                  write_all(fd_, kMagic, kMagicLen) && (::fsync(fd_) == 0);
+  const bool closed = (::close(fd_) == 0);
+  fd_ = -1;
+  if (ok && closed) {
     bytes_written_ += kRecHdrLen + kDataEndLen + kRecHdrLen + kFooterLen + kMagicLen;
   }
-  (void)::fsync(fd_);
-  ::close(fd_);
-  fd_ = -1;
+  return ok && closed;
 }
 
 }  // namespace uav_odom::log

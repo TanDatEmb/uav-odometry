@@ -49,7 +49,7 @@ public:
     std::size_t len) noexcept;
 
   [[nodiscard]] bool fsync() noexcept;
-  void close() noexcept;
+  [[nodiscard]] bool close() noexcept;
 
   [[nodiscard]] bool is_open() const noexcept { return fd_ >= 0; }
   [[nodiscard]] std::uint64_t bytes_written() const noexcept { return bytes_written_; }
