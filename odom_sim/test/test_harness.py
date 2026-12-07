@@ -146,6 +146,14 @@ class HarnessTest(unittest.TestCase):
         Harness(self.root).start('abc', 2, 0.0)
         self.assertEqual(json.loads((old / 'run.json').read_text())['state'], 'INVALID')
 
+    def test_run_left_in_verdict_state_is_recovered_as_invalid(self):
+        old = self.root / 'runs' / 'old'
+        old.mkdir(parents=True)
+        (old / 'run.json').write_text(json.dumps({'state': 'VERDICT', 'verdict': 'PASS'}))
+        Harness(self.root).start('abc', 1, 0.0)
+        saved = json.loads((old / 'run.json').read_text())
+        self.assertEqual((saved['state'], saved['verdict']), ('INVALID', 'INVALID'))
+
     def test_reused_instance_does_not_carry_stream_times(self):
         harness = Harness(self.root)
         harness.start('abc', 1, 0.0, streams=['ev'])

@@ -17,7 +17,7 @@ _NEXT = {
     'IDLE': ('LOCKED',), 'LOCKED': ('PRECHECK',), 'PRECHECK': ('RUNNING',),
     'RUNNING': ('DRAINING',), 'DRAINING': ('VERDICT',), 'VERDICT': ('UNLOCKED',),
 }
-_OPEN_STATES = ('LOCKED', 'PRECHECK', 'RUNNING', 'DRAINING')
+_OPEN_STATES = ('LOCKED', 'PRECHECK', 'RUNNING', 'DRAINING', 'VERDICT')  # every state before UNLOCKED
 
 
 class HarnessRefused(RuntimeError):
@@ -76,6 +76,8 @@ class Harness:
             old = json.loads(run_file.read_text())
             if old.get('state') in _OPEN_STATES:
                 old.update(state='INVALID', reason='harness_died_while_' + old['state'])
+                if 'verdict' in old:
+                    old['verdict'] = 'INVALID'  # the returned verdict was INVALID, keep the record equal
                 self._writer(run_file, old)
 
     def start(
