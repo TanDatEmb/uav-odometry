@@ -30,4 +30,5 @@ Apply labels to every issue and PR at creation, and update `status:*` on transit
 - `milestone:*` (1 required on WP work): `milestone:m0` … `milestone:m5`.
 - `risk:*` (when applicable): `risk:safety-critical` (arming, failsafe, estimation/EV, time/unit/frame invariants), `risk:breaking-change` (ICD, topic, DUYET param, public API), `risk:performance` (RT hot-loop, latency, memory).
 - `status:*` (lifecycle): `status:needs-adr-approval` (draft waiting on owner `duyệt`), `status:needs-review` (ready for Codex/owner review), `status:needs-author-action` (fixing review findings), `status:needs-testing` (pending bench/SITL/HIL/flight), `status:blocked`. Remove transient `status:*` labels when merged/closed.
+- `size:owner-approved`: set only by the owner; PR size (500 code lines) becomes a warning in the rule bot. The PR states why.
 - `ci:*`: `ci:l2-sitl` (run L2 Gazebo smoke scenarios on PR).

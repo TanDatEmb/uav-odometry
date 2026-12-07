@@ -35,6 +35,11 @@ run impact analysis and escalate to the owner rather than weakening requirements
 ## Change workflow (hard rules)
 1. One work package = one issue = one branch = one PR. Branch: `<type>/<milestone>-<wp>-<slug>`,
    for example `feat/m0-wp03-types-spsc`. Issue title starts with the WP ID (`WP-M0-03`).
+   Exception: a WP too large for one PR (500 code lines) may use a parent WP with child PRs. Name
+   an integration owner in the parent issue and accept the combined behaviour end to end on the
+   final combined head; never split only to meet the line limit. With owner label
+   `size:owner-approved` the PR size check warns instead of failing (file and identifier limits
+   stay); the PR states why.
 2. Before starting run `gh api repos/TanDatEmb/uav-odometry/pulls?state=open` and the same for
    `TanDatEmb/PX4-Autopilot` (fork base branch `uav-odometry/release-1.18`). All sessions share
    one account, so do not filter by author. If a PR is open and this task is not that PR, stop and
