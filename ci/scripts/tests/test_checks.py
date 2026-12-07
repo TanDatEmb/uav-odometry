@@ -196,6 +196,30 @@ class RuleBot(TempRepo):
         self.assertIn('forbidden file', result.stdout)
         self.assertIn('longer than 36', result.stdout)
 
+    def test_owner_size_label_turns_only_pr_size_into_warning(self):
+        write(self.root, 'odom_core/src/a.cpp', 'int a = 1;\n' * 300)
+        write(self.root, 'odom_core/src/b.cpp', 'int b = 1;\n' * 300)
+        write(self.root, 'odom_core/test/test_a.cpp', 'int t = 1;\n')
+        write(self.root, 'docs/results/WP-M0-03.md', 'ok\n')
+        self.commit('big but split in files')
+        blocked = self.bot()
+        self.assertEqual(blocked.returncode, 1)
+        self.assertIn('::error::PR adds 600 code lines', blocked.stdout)
+        allowed = run('review_bot.py', self.root, '--base', 'main', '--title', self.TITLE,
+                      '--branch', self.BRANCH, '--labels', 'kind:feature, size:owner-approved')
+        self.assertEqual(allowed.returncode, 0, allowed.stdout)
+        self.assertIn('::warning::PR adds 600 code lines', allowed.stdout)
+
+    def test_must_fail_size_label_does_not_lift_file_limit(self):
+        write(self.root, 'odom_core/src/big.cpp', 'int a = 1;\n' * 401)
+        write(self.root, 'odom_core/test/test_a.cpp', 'int t = 1;\n')
+        write(self.root, 'docs/results/WP-M0-03.md', 'ok\n')
+        self.commit('big file')
+        result = run('review_bot.py', self.root, '--base', 'main', '--title', self.TITLE,
+                     '--branch', self.BRANCH, '--labels', 'size:owner-approved')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('max 400', result.stdout)
+
 
 if __name__ == '__main__':
     unittest.main()
