@@ -8,11 +8,9 @@
 #include <filesystem>
 
 #include "odom_core/types/params_generated.hpp"
-
 namespace uav_odom::log
 {
-using types::CoreTimeNs;
-using types::ErrorCode;
+using namespace types;
 namespace
 {
 constexpr std::size_t kNumChan = 8U, kNumBufCap = 64U;
@@ -23,7 +21,6 @@ constexpr const char * kTopics[kNumChan]{"/odom/t1",      "/odom/t2",    "/odom/
                                          "/odom/event",   "/odom/ckpt",  "/odom/t2_imu",
                                          "/odom/t2_scan", "/odom/t3_raw"};
 using FileVec = std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>>;
-
 constexpr std::uint16_t ch_u16(LogChannel c) noexcept { return static_cast<std::uint16_t>(c); }
 bool chk_io(std::atomic<std::uint64_t> & cnt, bool ok) noexcept
 {
@@ -37,7 +34,6 @@ ErrorCode chk_drop(std::atomic<std::uint64_t> & cnt, ErrorCode rc) noexcept
   (void)chk_io(cnt, rc == ErrorCode::kOk);
   return rc;
 }
-// Oldest checkpoint at/before t0 is the replay base; window must start there.
 std::int64_t window_start(const std::vector<T1Checkpoint> & ring, std::size_t cnt, std::int64_t t0)
 {
   std::int64_t best = INT64_MIN;
@@ -127,7 +123,6 @@ std::uint32_t prune_dir(
   return del;
 }
 }  // namespace
-
 std::size_t FlightRecorder::drain_once(CoreTimeNs now_ns) noexcept
 {
   return active_.load(std::memory_order_acquire) ? drain_step(now_ns, cfg_.max_drain_batch) : 0U;
@@ -289,13 +284,14 @@ std::size_t FlightRecorder::drain_step(CoreTimeNs now_ns, std::size_t max_batch)
     (void)flush_and_fsync();
     last_fsync_ns_ = now_ns;
   }
-  const std::int64_t post_edge =
-    inc_trigger_ns_.load(std::memory_order_relaxed) + sec_to_ns(params::kTier2WindowAfter.value);
-  if (
-    inc_pending_.load(std::memory_order_acquire) && now_ns.ns() >= post_edge &&
-    (queues_[0].empty() || last_rec_ns_[0] >= post_edge) &&
-    (queues_[1].empty() || last_rec_ns_[1] >= post_edge)) {
-    (void)dump_incident(CoreTimeNs{inc_trigger_ns_.load(std::memory_order_relaxed)});
+  if (inc_pending_.load(std::memory_order_acquire)) {
+    const std::int64_t trig = inc_trigger_ns_.load(std::memory_order_relaxed);
+    const std::int64_t edge = trig + sec_to_ns(params::kTier2WindowAfter.value);
+    if (
+      now_ns.ns() >= edge && (queues_[0].empty() || last_rec_ns_[0] > edge) &&
+      (queues_[1].empty() || last_rec_ns_[1] > edge)) {
+      (void)dump_incident(CoreTimeNs{trig});
+    }
   }
   return count;
 }

@@ -35,6 +35,7 @@ def _build_mcap(boot: dict | None, msgs: list[tuple[int, int, bytes]], inc: dict
     if inc is not None:
         data += _rec(0x0C, _s('uav_odom.incident') + _kv(inc))
     data += _rec(0x04, struct.pack('<HH', 1, 0) + _s('/odom/t1') + _s('raw') + _kv({}))
+    data += _rec(0x04, struct.pack('<HH', 5, 0) + _s('/odom/ckpt') + _s('raw') + _kv({}))
     for seq, (ch, t_ns, payload) in enumerate(msgs):
         data += _rec(0x05, struct.pack('<HIQQ', ch, seq, t_ns, t_ns) + payload)
     crc = zlib.crc32(MAGIC + hdr + bytes(data)) & 0xFFFFFFFF
@@ -131,6 +132,25 @@ class LogAnalyzerTest(unittest.TestCase):
             bad_trig.write_bytes(_build_mcap(_valid_boot_meta(), ok_msgs, inc={'reason_code': '7', 'trigger_ns': 'abc'}))
             self.assertFalse(analyze_mcap(bad_trig)['valid'])
             self.assertEqual(len(REQUIRED_BOOT_FIELDS), 13)
+
+    def test_incident_replay_preamble_golden_and_must_fail(self):
+        inc = {'reason_code': '8', 'trigger_ns': '27000000000'}
+        good = [(5, 5_000_000_000, b'c'), (1, 5_500_000_000, b'r'),
+                (5, 10_000_000_000, b'c'), (1, 37_000_000_000, b'r')]
+        early_msg = [(5, 5_000_000_000, b'c'), (1, 4_000_000_000, b'r'), (1, 37_000_000_000, b'r')]
+        two_pre = [(5, 0, b'c'), (5, 5_000_000_000, b'c'), (1, 37_000_000_000, b'r')]
+        with tempfile.TemporaryDirectory() as tmp:
+            p_good = pathlib.Path(tmp) / 'preamble_ok.mcap'
+            p_good.write_bytes(_build_mcap(_valid_boot_meta(), good, inc=inc))
+            self.assertTrue(analyze_mcap(p_good)['valid'])
+
+            p_early = pathlib.Path(tmp) / 'preamble_early.mcap'
+            p_early.write_bytes(_build_mcap(_valid_boot_meta(), early_msg, inc=inc))
+            self.assertFalse(analyze_mcap(p_early)['valid'])
+
+            p_two = pathlib.Path(tmp) / 'preamble_two_ckpts.mcap'
+            p_two.write_bytes(_build_mcap(_valid_boot_meta(), two_pre, inc=inc))
+            self.assertFalse(analyze_mcap(p_two)['valid'])
 
 
 if __name__ == '__main__':
