@@ -53,13 +53,16 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
-          submodules: recursive
       - run: |
           apt-get update && apt-get install -y --no-install-recommends \
             clang-format clang-tidy cmake g++ libgtest-dev ninja-build \
             python3-colcon-common-extensions python3-jsonschema python3-numpy python3-scipy python3-yaml \
             ros-jazzy-ament-cmake-gtest ros-jazzy-diagnostic-msgs \
             ros-jazzy-rclcpp ros-jazzy-rclcpp-components ros-jazzy-sensor-msgs
+      # Only the Livox SDK: PX4 in third_party/ is for SITL and L0 does not need it.
+      - run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git submodule update --init livox_driver/third_party/livox_sdk2
       - run: |
           ci/run_l0.sh "origin/${{ github.base_ref || 'main' }}"
           test -f build/l0_report_$(git rev-parse --short HEAD).json

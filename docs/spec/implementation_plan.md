@@ -36,6 +36,7 @@ nhất giữa bản chỉ đạo và rev 126 đã chốt ở `docs/adr/ADR-0001-
 | WP-M0-10 | Manifest tuning/held-out, tổng nghiệm thu Cổng Bậc 2, tag `m0.0` | M15, D-e | — |
 | WP-M0-11 | Quy trình SE tinh gọn (SEMP, Gap Analysis, `registers.yaml`, CI guard, ESER-002) | ESER-002, SEMP | Đóng finding/chấp nhận rủi ro thiếu bằng chứng hoặc vượt ngân sách phải báo TRƯỢT |
 | WP-M0-12 | odom_sim: quỹ đạo thật; IMU, GNSS, baro, từ kế, OF, range cho core_sim; nhiễu LiDAR (issue `#39`) | N7 | thống kê đo từ log lệch quá 10 % cấu hình; mất mẫu tiêm vào không được thành INVALID |
+| WP-M0-13 | PX4 ghim bằng submodule `third_party/PX4-Autopilot`, `make sitl` | §1 PX4 tham chiếu | máy sai phiên bản phải bị từ chối |
 
 > **Pilot áp dụng & cổng mở M1 (ESER-002):** `WP-M0-05` (OctVox/HKNN, thử được ngay trên máy dev) là WP thí điểm quy trình mới (kiểm chứng ngân sách sai số `ASM-03`, `BDG-04` và độ chụm bộ nhớ trước M1). Trước khi mở M1 phải chốt kiến trúc Navigation Integrity (`#16`), đóng `BDG-01`/`BDG-02` (`#14`), tách `S24`/`T_fail` (`#13`), và duy trì Hazard Register bay R&D (`HAZ-01..04`). Các phép thử cần phần cứng bay thật / Orin NX HIL gắn ở cổng M5.
 
