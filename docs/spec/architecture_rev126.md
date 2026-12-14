@@ -83,7 +83,19 @@ b\_g, b\_a: bias gyro và gia tốc; (ψ\_f, p\_f): f̂; b\_h: bias baro; z\_t: 
 \delta x=(\delta\theta,\delta p,\delta v,\delta b_g,\delta b_a,\delta\psi_f,\delta p_f,\delta b_h,\delta z_t)\in\mathbb R^{21},\qquad R=\hat R\,\mathrm{Exp}(\delta\theta),\quad y=\hat y+\delta y\ \text{với mọi thành phần còn lại}
 ```
 
-Ký hiệu x = x̂ ⊞ δx. Sau mỗi cập nhật: x̂ ← x̂ ⊞ δx, rồi P ← G P Gᵀ với G = blockdiag(I₃ − ½\[δθ\]×, I₁₈).
+Ký hiệu x = x̂ ⊞ δx. Sau mỗi cập nhật: x̂ ← x̂ ⊞ δx, rồi P ← G P Gᵀ với G = blockdiag(J\_r(δθ), I₁₈), J\_r là Jacobian phải của SO(3):
+
+```latex
+J_r(\phi)=I-\frac{1-\cos\|\phi\|}{\|\phi\|^2}[\phi]_\times+\frac{\|\phi\|-\sin\|\phi\|}{\|\phi\|^3}[\phi]_\times^2
+```
+
+**Hiệp phương sai khởi tạo L7 (ADR-0005).** Góc roll/pitch lấy từ gia tốc đo khi đứng yên nên tương quan với bias gia tốc chưa biết. Với n̂ = R̂₀ᵀe\_z, bỏ hai số hạng chéo dưới đây là sai:
+
+```latex
+P_{0,\theta\theta}=\sigma_{anchor,\psi}^2\,\hat n\hat n^\top+\frac{1}{\gamma^2}[\hat n]_\times\big(P_{0,b_a}+\Sigma_{\bar n_a}\big)[\hat n]_\times^\top,\qquad P_{0,\theta b_a}=\frac{1}{\gamma}[\hat n]_\times P_{0,b_a},\qquad P_{0,b_a\theta}=P_{0,\theta b_a}^\top
+```
+
+Σ\_n̄a là hiệp phương sai của trung bình nhiễu gia tốc trong cửa sổ đứng yên.
 
 Trọng lực theo công thức chuẩn WGS84 tại vĩ độ φ₀ và độ cao h₀ của gốc (không có GNSS thì lấy theo cấu hình vùng bay):
 
@@ -105,7 +117,7 @@ T1 chạy theo sự kiện, mỗi mẫu IMU một bước (200 Hz với cả hai
 \hat R_{k+1}=\hat R_k\,\mathrm{Exp}(\bar\omega\Delta t),\qquad \hat v_{k+1}=\hat v_k+(\hat R_k\bar a+g^O)\Delta t,\qquad \hat p_{k+1}=\hat p_k+\hat v_k\Delta t+\tfrac12(\hat R_k\bar a+g^O)\Delta t^2
 ```
 
-Động học sai số (các khối khác bằng 0), Φ = I + 𝐅Δt, P⁻ = Φ P Φᵀ + 𝐆 Q\_c 𝐆ᵀ Δt:
+Động học sai số liên tục (các khối khác bằng 0):
 
 ```latex
 \dot{\delta\theta}=-[\bar\omega]_\times\delta\theta-\delta b_g-n_g,\qquad \dot{\delta v}=-\hat R[\bar a]_\times\delta\theta-\hat R\,\delta b_a-\hat R\,n_a,\qquad \dot{\delta p}=\delta v
@@ -115,9 +127,23 @@ T1 chạy theo sự kiện, mỗi mẫu IMU một bước (200 Hz với cả hai
 Q_c=\mathrm{diag}\big(\sigma_g^2I_3,\ \sigma_a^2I_3,\ \sigma_{bg}^2I_3,\ \sigma_{ba}^2I_3,\ q_\psi,\ q_{pf}I_3,\ q_{bh},\ q_{zt}\big)
 ```
 
+**Lan truyền hiệp phương sai rời rạc (ADR-0005).** Φ\_d, G\_d là Jacobian của đúng phép truy hồi danh định ở trên (Φ = I + 𝐅Δt lệch quá 1e−6). Φ\_d = I trừ các khối:
+
+```latex
+\Phi_{\theta\theta}=\mathrm{Exp}(-\bar\omega\Delta t),\ \ \Phi_{\theta b_g}=-J_r(\bar\omega\Delta t)\Delta t,\ \ \Phi_{p\theta}=-\tfrac12\hat R[\bar a]_\times\Delta t^2,\ \ \Phi_{pv}=I\Delta t,\ \ \Phi_{pb_a}=-\tfrac12\hat R\Delta t^2,\ \ \Phi_{v\theta}=-\hat R[\bar a]_\times\Delta t,\ \ \Phi_{vb_a}=-\hat R\Delta t
+```
+
+```latex
+G_{\theta n_g}=-J_r(\bar\omega\Delta t)\Delta t,\ \ G_{pn_a}=-\tfrac12\hat R\Delta t^2,\ \ G_{vn_a}=-\hat R\Delta t,\ \ G_{RW}=I\Delta t,\qquad P^-=\Phi_dP\Phi_d^\top+G_d\,\frac{Q_c}{\Delta t}\,G_d^\top
+```
+
+Mẫu k+1 (ω\_m, a\_m) áp cho khoảng (t\_k, t\_{k+1}]. Mốc t\_m nằm giữa hai mẫu (phép đo trễ, tư thế tại t\_e) được tách thành hai bước cùng dùng mẫu k+1, khi chạy đúng thứ tự cũng như khi phát lại.
+
+**Đứt IMU (ADR-0005).** dt ≤ 0: loại mẫu, không đổi mốc. dt > 20 ms: không loại; chia khoảng đứt thành các bước ≤ 5 ms giữ mẫu mới, σ\_g² và σ\_a² nhân `imu_gap_noise_scale`, health DEGRADED, mốc thời gian dời tới mẫu mới. dt > 100 ms: EV đã ngừng (M13) và chỉ phát lại sau khi một gói LiDAR hoặc một phép đo vị trí GNSS được nhận.
+
 σ\_g, σ\_a, σ\_bg, σ\_ba từ Allan variance đo trên chính IMU; q\_ψ, q\_pf, q\_bh, q\_zt chỉnh theo NEES (nếu NEES quá tự tin theo yaw: thử FEJ hoặc chỉnh Q trước, D-d).
 
-**Bão hoà (O6):** mẫu không dùng để cập nhật bias khi tồn tại trục i với |ω\_m,i| ≥ k\_sat·FS\_g hoặc |a\_m,i| ≥ k\_sat·FS\_a.
+**Bão hoà (O6):** mẫu không dùng để cập nhật bias khi tồn tại trục i với |ω\_m,i| ≥ k\_sat·FS\_g hoặc |a\_m,i| ≥ k\_sat·FS\_a. Cụ thể (ADR-0005): từ mẫu bão hoà đến hết gói LiDAR hoặc phép đo GNSS đầu tiên được nhận có t\_m không sớm hơn mẫu bão hoà cuối, các hàng K của b\_g (hoặc b\_a) đặt 0 và P cập nhật dạng Joseph; σ\_g² (hoặc σ\_a²) của mẫu bão hoà nhân `o6_noise_scale`.
 
 ### M4. Điểm hợp lệ và khử méo
 
@@ -140,6 +166,8 @@ Khử méo về t\_e dùng **cùng chuỗi IMU nhân quả với T1** (không l�
 ```latex
 q_j=\big(T_I^O(t_e)\big)^{-1}\,T_I^O(t_j)\,T_L^I\,p_j^L,\qquad \|e_j\|\le\big(\|\delta v\|+r_j\|\delta\omega\|\big)(t_e-t_j)
 ```
+
+**Tư thế tại t\_e (ADR-0005).** T1 chờ mẫu IMU đầu tiên có t ≥ t\_e rồi nội suy (tách khoảng như M3), không ngoại suy. Quá 3 dt\_IMU (15 ms) sau t\_e chưa có mẫu đó thì bỏ scan và tính vào tỉ lệ NACK (M13).
 
 ### M5. Nhiễu điểm và mặt nạ thân
 
@@ -228,6 +256,8 @@ Cổng gói cũ đo phần T1 trôi trong lúc T2 xử lý (không gồm phần 
 ```latex
 (\Delta\theta_s,\Delta p_s)=\hat x^-_\xi(t_e)\boxminus\bar T_{scan\_id},\qquad \mathrm{STALE}\Leftrightarrow\big\|(\ell\,\Delta\theta_s,\ \Delta p_s)\big\|>d_{assoc},\quad d_{assoc}=\tfrac12 s_{vox}
 ```
+
+ℓ là trung vị tầm inlier do T2 tính (M6) và gửi trong `LidarInfoPacket` (`median_range_m`); T1 không tự ước lượng lại (ADR-0005).
 
 Re-entry đi qua cùng cổng (T̄ chính là prior đã gửi nên Δ\_s ≈ 0); không có đường hợp nhất riêng.
 
@@ -496,7 +526,9 @@ Odom không đổi F và không tăng counter khi thoát FAIL; PX4 tự reset v�
 
 t\_event là thời điểm sự kiện khung hoặc xoá bản đồ gần nhất; phép đo cũ hơn bị bỏ (không phát lại vượt ranh giới). Gói LiDAR đã ACK: ACK không thu hồi, áp lại như đã lưu (M8).
 
-**Hàng đợi T1 ↔ T2.** T06 là thời gian chờ ACK tính từ lúc gửi gói; tỉ lệ (NACK + TIMEOUT + gói T2 tự bỏ) > η\_nack trong 10 s ⇒ LIDAR DEGRADED. Trễ t\_e → gói sẵn sàng chỉ gồm thời gian xử lý T2 (p99 mục tiêu T\_T2).
+**Bố cục vòng phát lại (ADR-0005).** Vòng trạng thái 201 mục (200 khoảng của T\_rep cộng mốc đầu); vòng IMU, gói LiDAR và phép đo FC tách riêng theo kiểu; tổng không quá 740 000 B. Trạng thái của cổng FC (khoá ENU, cô lập từ kế, cửa sổ G₁–G₃, đếm re-acquire, timer FAIL) phải khôi phục được cùng snapshot, vì phát lại chạy lại cổng cho phép đo FC; thiết kế M9 phải chứng minh nó nằm trong ngân sách này.
+
+**Hàng đợi T1 ↔ T2.** Hàng đợi scan đầy thì producer bỏ scan mới đến và đếm; T2 khi nhận thấy hơn một scan chờ thì bỏ các scan cũ, giữ scan mới nhất. Mọi scan bị bỏ tính vào tỉ lệ NACK. T06 là thời gian chờ ACK tính từ lúc gửi gói; tỉ lệ (NACK + TIMEOUT + gói T2 tự bỏ) > η\_nack trong 10 s ⇒ LIDAR DEGRADED. Trễ t\_e → gói sẵn sàng chỉ gồm thời gian xử lý T2 (p99 mục tiêu T\_T2).
 
 ### M14. Đồng bộ setpoint với PX4
 
@@ -566,6 +598,8 @@ Chỉ duyệt khi giá trị suy ra được từ toán, datasheet hoặc ngân 
 | Cửa sổ Tầng 2; RAM; T\_fsync | 30 s \[−20 s, +10 s\]; ≤ 128 MB; 1–2 s | Chủ dự án chốt; 30 s × \~1.6 MB/s ≈ 50 MB < 128 MB | DUYỆT |
 | CPU T\_log; B₁ Tầng 1 | ≤ 5 % một nhân; ≤ 0.8 MB/s | — | TREO: đo trên Orin ở M0/M5 |
 | T\_stall, N\_ring; ε\_replay | — | — | TREO |
+| σ\_range; θ\_vib; d\_max kNN | —; —; — | M5, M6 (ADR-0005) | TREO: datasheet, phổ rung, dataset |
+| Hệ số nới Q khi đứt IMU; khi bão hoà | —; — | M3 (ADR-0005) | TREO |
 | T\_fail (lọc nhiễu trước khi FAIL) | — | Chỉ lọc một mẫu nhiễu, không kéo dài bay mù | TREO |
 
 ### M16. Ghi log, hộp đen và giám sát
@@ -622,9 +656,9 @@ Mỗi giao diện có một kiểu dữ liệu, một chủ, đơn vị và khun
 | --- | --- | --- | --- | --- | --- |
 | Livox → adapter | `sensor_msgs/PointCloud2` do node `livox_driver` phát (không CustomMsg), trường | t\_ns (PTP; các điểm trong gói cách đều theo time\_interval 0.1 µs), x, y, z, range, azimuth, elevation (FLU), reflectivity, tag, cờ no-return, cờ đứt UDP | 10 Hz | Khung LiDAR, m | Chỉ nhận time\_type PTP (khác thì t = 0, bị loại); t tăng đơn điệu; đứt UDP ⇒ đánh dấu scan |
 | Livox IMU → adapter | `sensor_msgs/Imu` do node `livox_driver` phát (m/s², thời gian PTP) | angular\_velocity, linear\_acceleration | 200 Hz | Khung IMU của Mid-360S; m/s² | ‖a‖ ∈ \[γ − 1, γ + 1\] m/s² khi đứng yên (M15) |
-| adapter → core: `ImuSample` | C++ struct | t\_ns, ω, a, dt, cờ clipping 3 trục, full-scale (nguồn FC: ω = Δθ/dt, a = Δv/dt) | 200 Hz | Khung IMU, SI | dt ∈ (0, 20 ms\] |
+| adapter → core: `ImuSample` | C++ struct | t\_ns, ω, a, dt, cờ clipping 3 trục, full-scale (nguồn FC: ω = Δθ/dt, a = Δv/dt) | 200 Hz | Khung IMU, SI | dt > 0; dt > 20 ms là đứt IMU (M3, ADR-0005) |
 | adapter → core: `ScanFrame` | C++ struct | t\_start, t\_end (ns), điểm thô {r, a, e, t\_off, refl, tag, cờ}; L1/L1a làm trong core | 10 Hz | Khung LiDAR, SI | t\_end − t\_start ≈ 100 ms |
-| T2 → T1: `LidarInfoPacket` | SPSC queue | scan\_id, t\_end, Λ 6×6, η 6 (có trọng số Huber), T\_lin, α 6 hướng, N\_in, s, Q₁–Q₅ | 10 Hz | {O}, SI | H đối xứng, bán xác định dương |
+| T2 → T1: `LidarInfoPacket` | SPSC queue | scan\_id, t\_end, Λ 6×6, η 6 (có trọng số Huber), T\_lin, α 6 hướng, N\_in, s, Q₁–Q₅, `median_range_m` (ℓ) | 10 Hz | {O}, SI | H đối xứng, bán xác định dương |
 | T1 → T2: `LidarPosteriorAck` | SPSC queue | scan\_id, hậu nghiệm tại t\_end, ACK / NACK + lý do (STALE, CHI2, LIDAR\_ISOLATED, MAP\_CLEARED) | 10 Hz | {O} | Mỗi scan\_id đúng 1 Ack |
 | core → PX4: EV | `px4_msgs/VehicleOdometry` | pose\_frame NED, vị trí, quaternion, vận tốc, phương sai, reset\_counter, `timestamp_sample` | 50 Hz; gián đoạn bằng thời gian đứt liên kết (S14b, E28) | F (NED), SI | Tham số EKF2 (EV\_CTRL, HGT\_REF, GPS\_CTRL, MAG\_TYPE…) theo hồ sơ kế hoạch rev 7.5; Σ có sàn (M10) |
 | core → planner | `map_frame_changed`, `lio_quality`, `lio_outage_sigma`, `global_sigma`, `enu_state` | Theo SPEC §11 + §chất lượng | 1–10 Hz | F | seq tăng dần |
