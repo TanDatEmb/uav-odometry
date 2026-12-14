@@ -1,6 +1,6 @@
 # ADR-0006: separate FAIL freshness from debounce; split S24
 
-- Status: Proposed
+- Status: Accepted (owner, project thread 2026-12-14)
 - Date: 2026-12-14
 - Items: M13 (FAIL), M15 (`t_source_fresh`, `t_fail_debounce`), S21, S24; amends ADR-0001 decisions 3-4
 
