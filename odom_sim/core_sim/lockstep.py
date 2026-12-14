@@ -43,15 +43,18 @@ class LockstepDriver:
                 return
 
 
-def check_lockstep(trace: list, t2_delay_ns: int) -> list[str]:
+def check_lockstep(trace: list, t2_delay_ns: int, n_scans: int) -> list[str]:
     """Problems in a trace of `(t_ns, kind, data)`: order, one packet per scan, fixed delay."""
     problems = []
     if any(b[0] < a[0] for a, b in zip(trace, trace[1:])):
         problems.append('time went backwards')
-    scans = {data[0]: t for t, kind, data in trace if kind == SCAN_STREAM}
+    scan_events = [(data[0], t) for t, kind, data in trace if kind == SCAN_STREAM]
+    scans = dict(scan_events)
+    if len(scan_events) != n_scans or len(scans) != len(scan_events):
+        problems.append(f'{n_scans} scans sent, {len(scan_events)} recorded, {len(scans)} distinct ids')
     packets = [(data[0], t) for t, kind, data in trace if kind == 'packet']
-    if sorted(i for i, _ in packets) != sorted(scans):
-        problems.append(f'{len(scans)} scans but {len(packets)} packets')
+    if sorted(i for i, _ in packets) != sorted(i for i, _ in scan_events):
+        problems.append(f'{len(scan_events)} scans but {len(packets)} packets')
     late = [i for i, t in packets if i in scans and t - scans[i] != t2_delay_ns]
     if late:
         problems.append(f'packet delay differs from {t2_delay_ns} ns for scans {late[:5]}')

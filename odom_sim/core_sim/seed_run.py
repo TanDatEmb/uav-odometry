@@ -72,7 +72,7 @@ def run_seed(
         if harness.state != 'RUNNING':
             return SeedRun(estimator.trace, 'INVALID')
         (run_dir / 'trace.json').write_text(json.dumps(estimator.trace))
-        passed = not check_lockstep(estimator.trace, t2_delay_ns)
+        passed = not check_lockstep(estimator.trace, t2_delay_ns, len(streams[SCAN_STREAM]))
     except Exception as err:  # estimator crash or write error: never leave the run RUNNING
         harness.invalidate(f'run failed: {err}')
         return SeedRun(estimator.trace, 'INVALID')
@@ -83,8 +83,13 @@ def run_batch(
     make_harness, commit: str, seeds: Iterable[int], t2_delay_ns: int, *,
     estimator_factory=StubEstimator, expected: int | None = None,
 ) -> str:
-    """Run every seed twice; a seed passes only if both runs pass and are bit-identical."""
+    """Run every seed twice; a seed passes only if both runs pass and are bit-identical.
+
+    The batch needs `expected` distinct seeds, by default at least the zero-failure count.
+    """
     seeds = list(seeds)
+    if len(set(seeds)) != len(seeds):
+        return 'INVALID'  # a repeated seed adds no coverage
     verdicts = []
     for seed in seeds:
         first, second = (
@@ -95,4 +100,4 @@ def run_batch(
         if verdict != 'INVALID' and trace_digest(first) != trace_digest(second):
             verdict = verdict.replace('PASS', 'FAIL')
         verdicts.append(verdict)
-    return batch_verdict(verdicts, len(seeds) if expected is None else expected)
+    return batch_verdict(verdicts, max(required_seeds(), len(seeds)) if expected is None else expected)
