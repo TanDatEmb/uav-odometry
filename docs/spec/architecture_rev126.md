@@ -503,22 +503,22 @@ t_{now}-t_{last\_imu}>3\,dt_{IMU}\ (15\,\mathrm{ms})\Rightarrow\mathrm{DEGRADED}
 **FAIL — mất cả ba nguồn định vị ngang (ADR-0001, chủ dự án chốt 2026-12-05).** LiDAR, GNSS, OF được hợp nhất **đồng thời** trong T1 (M8, M9): mọi phép đo qua cổng đều vào bộ lọc, trọng số theo hiệp phương sai; nguồn nào không hợp lệ hoặc bị cô lập thì bị loại, các nguồn còn lại tiếp tục. Thiếu một hoặc hai trong ba vẫn phát EV với σ thật. Chỉ khi cả ba cùng mất:
 
 ```latex
-L_{ok}\Leftrightarrow s_k\in\{\mathrm{GOOD},\mathrm{DEGRADED}\}\wedge\text{có gói LiDAR được ACK trong }T_{fail};\quad G_{ok}\Leftrightarrow\text{có phép đo GNSS vị trí hoặc Doppler được hợp nhất trong }T_{fail};\quad F_{ok}\Leftrightarrow\text{có phép đo OF được hợp nhất trong }T_{fail}
+t_{last}=\max\{t_m\ \text{của phép đo L, G, F đã được hợp nhất}\},\qquad \mathrm{FAIL\ (vào)}\Leftrightarrow t-t_{last}>T_{fresh}+T_{deb}
 ```
 
-```latex
-\mathrm{FAIL}\Leftrightarrow\neg L_{ok}\wedge\neg G_{ok}\wedge\neg F_{ok}\ \text{liên tục }T_{fail}\ \Rightarrow\ \text{ngừng phát EV, phát sự kiện FAIL (health + MCAP + đổ Tầng 2)}
-```
+t là mốc mẫu IMU hiện tại của T1. T\_fresh (`t_source_fresh`) là tuổi tối đa để một phép đo còn tính là có; T\_deb (`t_fail_debounce`) là thời gian mất liên tục trước khi báo (ADR-0006). Vào FAIL: ngừng phát EV, phát sự kiện FAIL (health + MCAP + đổ Tầng 2); trễ báo tối đa T\_fresh + T\_deb + dt\_IMU. T\_fresh phải lớn hơn chu kỳ cộng độ trễ giao của nguồn chậm nhất, nếu không nguồn đó một mình không giữ được EV.
 
 Một nguồn chỉ được tính là còn khi T1 thật sự hợp nhất phép đo của nó: qua V\_of hoặc cổng GNSS, qua χ² (M9), không bị cô lập (M11) và không ở TIME\_SYNC\_DEGRADED. Chất lượng môi trường s\_k hay V\_of đúng mà mọi phép đo bị loại thì nguồn đó không cung cấp định vị; nếu không đòi điều này, FAIL không bao giờ vào được và cũng có thể thoát FAIL mà không có phép đo nào.
 
-Ngừng EV là có chủ đích: EKF2 mất nguồn ngang và PX4 vào failsafe theo tham số của nó; odom không tự kéo dài EV bằng tích phân IMU. T_fail (TREO) chỉ để lọc một mẫu nhiễu, không phải để kéo dài bay mù.
+Ngừng EV là có chủ đích: EKF2 mất nguồn ngang và PX4 vào failsafe theo tham số của nó; odom không tự kéo dài EV bằng tích phân IMU. T\_deb (TREO) chỉ để lọc một mẫu nhiễu, không phải để kéo dài bay mù.
 
-**Thoát FAIL (chủ dự án chốt 2026-12-05: được phát lại).** T1 vẫn lan truyền IMU và vẫn nhận phép đo trong FAIL, chỉ không phát EV:
+**Thoát FAIL (chủ dự án chốt 2026-12-05: được phát lại).** T1 vẫn lan truyền IMU và vẫn nhận phép đo trong FAIL, chỉ không phát EV. Một *chuỗi* là các phép đo được hợp nhất (của bất kỳ nguồn nào) có t\_m tăng dần, khoảng cách liên tiếp không quá T\_fresh; t\_run là t\_m đầu chuỗi:
 
 ```latex
-L_{ok}\vee G_{ok}\vee F_{ok}\ \text{liên tục }T_{fail}\ \Rightarrow\ \text{phát lại EV với }\sigma\text{ thật, phát sự kiện FAIL\_CLEARED (health + MCAP)}
+\mathrm{FAIL\ (thoát)}\Leftrightarrow t_{last}-t_{run}\ge T_{deb}\ \wedge\ t-t_{last}\le T_{fresh}\ \Rightarrow\ \text{phát lại EV với }\sigma\text{ thật, phát sự kiện FAIL\_CLEARED (health + MCAP)}
 ```
+
+Một phép đo đơn lẻ không bao giờ thoát được FAIL. Lúc vào FAIL chuỗi được xoá. Trước phép đo đầu tiên trạng thái là FAIL (chưa phát EV). Phép đo đến trễ có t\_m ≤ t\_last không đổi t\_last, t\_run. Điều kiện vào và thoát được xét ở mọi bước IMU trực tiếp của T1, kể cả khi không còn phép đo nào đến. Chỉ t\_last và t\_run cập nhật khi phép đo được hợp nhất lần đầu. Phát lại OOSM không đổi t\_last, t\_run hay FAIL; checkpoint Tầng 2 (M16) lưu (t\_last, t\_run, FAIL).
 
 Odom không đổi F và không tăng counter khi thoát FAIL; PX4 tự reset vị trí về EV khi EV có lại sau timeout và tăng `xy_reset_counter` của nó (E28, `ev_pos_control.cpp`); M14 coi đó là reset của PX4 về cùng F. Chỉ OF trở lại thì σ vị trí vẫn lớn như đã lan truyền. Chưa kiểm: PX4 có tự rời chế độ failsafe khi EV có lại hay không (SITL, M4).
 
@@ -530,7 +530,7 @@ Odom không đổi F và không tăng counter khi thoát FAIL; PX4 tự reset v�
 
 t\_event là thời điểm sự kiện khung hoặc xoá bản đồ gần nhất; phép đo cũ hơn bị bỏ (không phát lại vượt ranh giới). Gói LiDAR đã ACK: ACK không thu hồi, áp lại như đã lưu (M8).
 
-**Bố cục vòng phát lại (ADR-0005).** Vòng trạng thái 201 mục (200 khoảng của T\_rep cộng mốc đầu); vòng IMU, gói LiDAR và phép đo FC tách riêng theo kiểu; tổng không quá 740 000 B. Trạng thái của cổng FC (khoá ENU, cô lập từ kế, cửa sổ G₁–G₃, đếm re-acquire, timer FAIL) phải khôi phục được cùng snapshot, vì phát lại chạy lại cổng cho phép đo FC; thiết kế M9 phải chứng minh nó nằm trong ngân sách này.
+**Bố cục vòng phát lại (ADR-0005).** Vòng trạng thái 201 mục (200 khoảng của T\_rep cộng mốc đầu); vòng IMU, gói LiDAR và phép đo FC tách riêng theo kiểu; tổng không quá 740 000 B. Trạng thái của cổng FC (khoá ENU, cô lập từ kế, cửa sổ G₁–G₃, đếm re-acquire) phải khôi phục được cùng snapshot, vì phát lại chạy lại cổng cho phép đo FC; thiết kế M9 phải chứng minh nó nằm trong ngân sách này.
 
 **Hàng đợi T1 ↔ T2.** Hàng đợi scan đầy thì producer bỏ scan mới đến và đếm; T2 khi nhận thấy hơn một scan chờ thì bỏ các scan cũ, giữ scan mới nhất. Mọi scan bị bỏ tính vào tỉ lệ NACK. T06 là thời gian chờ ACK tính từ lúc gửi gói; tỉ lệ (NACK + TIMEOUT + gói T2 tự bỏ) > η\_nack trong 10 s ⇒ LIDAR DEGRADED. Trễ t\_e → gói sẵn sàng chỉ gồm thời gian xử lý T2 (p99 mục tiêu T\_T2).
 
@@ -604,7 +604,7 @@ Chỉ duyệt khi giá trị suy ra được từ toán, datasheet hoặc ngân 
 | T\_stall, N\_ring; ε\_replay | — | — | TREO |
 | σ\_range; θ\_vib; d\_max kNN | —; —; — | M5, M6 (ADR-0005) | TREO: datasheet, phổ rung, dataset |
 | Hệ số nới Q khi đứt IMU; khi bão hoà | —; — | M3 (ADR-0005) | TREO |
-| T\_fail (lọc nhiễu trước khi FAIL) | — | Chỉ lọc một mẫu nhiễu, không kéo dài bay mù | TREO |
+| T\_fresh (tuổi phép đo còn tính là có); T\_deb (mất liên tục trước khi FAIL) | —; — | M13 (ADR-0006): hai tham số riêng; T\_deb chỉ lọc nhiễu, không kéo dài bay mù | TREO |
 
 ### M16. Ghi log, hộp đen và giám sát
 
@@ -730,7 +730,7 @@ Mỗi lỗi dưới đây đã gặp ở dự án trước, trong E1–E28, ho�
 | F13 | Gián đoạn EV do treo hoặc DDS | Reset ngầm, failsafe (E28) | EV xuất từ T1 theo nhịp IMU; watchdog timer riêng (M13) | S14a: EV liên tục dưới tải CPU 100 %; S14b: gián đoạn bằng thời gian đứt |
 | F14 | Bias giả do rung alias trên IMU 200 Hz | Trôi yaw, nghiêng | Đo phổ trên máy thật trước khi chọn nguồn IMU (D-c) | FFT IMU ở 3 mức ga |
 | F15 | Lỗi trong chính harness test (E-series: luồng EV chết, hai tiến trình chồng, sai tham số mission) | Kết luận sai mà không ai biết | Khoá một tiến trình, kiểm trước khi chạy (§kiểm chứng công cụ) | Ca "phải trượt" cho mỗi test |
-| F16 | Ghi log làm nghẽn luồng nóng, đầy ổ, hỏng file khi sập nguồn | EV gián đoạn; mất bằng chứng sự cố | SPSC tĩnh không chặn; T\_log khác nhân, ưu tiên thấp; xoay phân đoạn + fsync; định mức 10 GB bảo vệ gói sự cố (M16) | S24 |
+| F16 | Ghi log làm nghẽn luồng nóng, đầy ổ, hỏng file khi sập nguồn | EV gián đoạn; mất bằng chứng sự cố | SPSC tĩnh không chặn; T\_log khác nhân, ưu tiên thấp; xoay phân đoạn + fsync; định mức 10 GB bảo vệ gói sự cố (M16) | S24a |
 
 ## Kiến trúc dự án và quy trình
 
@@ -858,10 +858,11 @@ Tám môi trường lấy từ envelope của dự án; mỗi kịch bản ghép
 | --- | --- | --- | --- | --- | --- |
 | S19 | B, E | Mưa / bụi / kính bẩn | 5 m/s | Tag 𝒢 loại đúng; trôi trong ngân sách | M3 |
 | S20 | B | Cơ động gắt, bão hoà IMU (O6) | 10–20 m/s | Không bias giả; lan truyền ổn định | M3 |
-| S21 | bất kỳ | (a) Mất GNSS + LiDAR, còn OF; (b) mất cả GNSS + LiDAR + OF | 5 m/s | (a) EV liên tục, σ phồng thật; (b) FAIL sau T_fail, ngừng EV, sự kiện ghi đủ, PX4 failsafe; một nguồn trở lại liên tục T_fail ⇒ EV phát lại, FAIL_CLEARED (M13) | M4 |
+| S21 | bất kỳ | (a) Mất GNSS + LiDAR, còn OF; (b) mất cả GNSS + LiDAR + OF | 5 m/s | (a) EV liên tục, σ phồng thật; (b) FAIL sau T_fresh + T_deb kể từ phép đo cuối, ngừng EV, sự kiện ghi đủ, PX4 failsafe; chuỗi phép đo dài T_deb ⇒ EV phát lại, FAIL_CLEARED (M13) | M4 |
 | S22 | B | Đứt UDP Livox (mất gói, mất hẳn) | 10 m/s | Cờ đứt UDP, scan được đánh dấu; T1 tiếp tục; không reset ngầm | M4 |
 | S23 | A, B | Từ kế bị cô lập từ đầu (WMM), \|Δψ\| > 20° khi khoá ENU | 5 m/s | F′ chỉ áp khi Δv ≤ Δv\_max (M10) | M2 |
-| S24 | bất kỳ | CPU 100 % + bóp băng thông / đầy định mức đĩa + kill -9 tiến trình | đang bay (HIL) | EV không gián đoạn; trễ T1/T2 trong ngân sách; log\_drop\_count đúng; file trước mốc sập mở được; gói Tầng 2 chạy lại T1 trên L1 khớp bit-for-bit (cùng binary, cùng kiến trúc) | M5, HIL |
+| S24a | bất kỳ | CPU 100 % + bóp băng thông / đầy định mức đĩa + kill -9 tiến trình ghi log hoặc phụ trợ (không phải bộ ước lượng) | đang bay (HIL) | EV không gián đoạn; trễ T1/T2 trong ngân sách; log_drop_count đúng; file trước mốc sập mở được; gói Tầng 2 chạy lại T1 trên L1 khớp bit-for-bit (cùng binary, cùng kiến trúc) | M5, HIL |
+| S24b | bất kỳ | kill -9 tiến trình bộ ước lượng | đang bay (HIL) | EV ngừng; PX4 xử lý như S16; file MCAP đã đóng trước mốc sập mở được | M5, HIL |
 
 Mỗi kịch bản chạy theo luật số lần chạy (22 seed core-sim lockstep, 5–10 seed SITL gz) và có ca phải trượt tương ứng (§kiểm chứng công cụ). ENV-A…H được dựng thành thế giới gz trong `odom_sim`; dữ liệu thật ghi theo cùng mã môi trường.
 
@@ -905,7 +906,7 @@ Code được mở theo hai bậc. Bậc 1 chỉ gồm công cụ test và hạ 
 | M2 | Giao diện PX4: sự kiện khung, khoá ENU, cất/hạ | S10, S12, S17, S23 | X1, T-I2, H-MIS đạt |
 | M3 | Đa nguồn và lỗi nguồn | S02, S03, S05, S06, S07, S09, S13, S19, S20 | Trôi trong ngân sách; GNSS theo T-I5 |
 | M4 | Mất / có lại LiDAR | S04, S08, S21, S22 | Cổng M12 đúng cả hai nhánh |
-| M5 | Bền vững hệ thống | S14a/b, S15, S16, S18, S24 | Không phân kỳ; S18 replay 40 phút |
+| M5 | Bền vững hệ thống | S14a/b, S15, S16, S18, S24a/b | Không phân kỳ; S18 replay 40 phút |
 
 S11 (gió) chạy ở HIL và bay thật sau Bậc 3.
 
