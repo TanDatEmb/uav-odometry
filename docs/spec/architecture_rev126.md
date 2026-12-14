@@ -510,7 +510,7 @@ t là mốc mẫu IMU hiện tại của T1. T\_fresh (`t_source_fresh`) là tu�
 
 Một nguồn chỉ được tính là còn khi T1 thật sự hợp nhất phép đo của nó: qua V\_of hoặc cổng GNSS, qua χ² (M9), không bị cô lập (M11) và không ở TIME\_SYNC\_DEGRADED. Chất lượng môi trường s\_k hay V\_of đúng mà mọi phép đo bị loại thì nguồn đó không cung cấp định vị; nếu không đòi điều này, FAIL không bao giờ vào được và cũng có thể thoát FAIL mà không có phép đo nào.
 
-Ngừng EV là có chủ đích: EKF2 mất nguồn ngang và PX4 vào failsafe theo tham số của nó; odom không tự kéo dài EV bằng tích phân IMU. T_fail (TREO) chỉ để lọc một mẫu nhiễu, không phải để kéo dài bay mù.
+Ngừng EV là có chủ đích: EKF2 mất nguồn ngang và PX4 vào failsafe theo tham số của nó; odom không tự kéo dài EV bằng tích phân IMU. T\_deb (TREO) chỉ để lọc một mẫu nhiễu, không phải để kéo dài bay mù.
 
 **Thoát FAIL (chủ dự án chốt 2026-12-05: được phát lại).** T1 vẫn lan truyền IMU và vẫn nhận phép đo trong FAIL, chỉ không phát EV. Một *chuỗi* là các phép đo được hợp nhất (của bất kỳ nguồn nào) có t\_m tăng dần, khoảng cách liên tiếp không quá T\_fresh; t\_run là t\_m đầu chuỗi:
 
