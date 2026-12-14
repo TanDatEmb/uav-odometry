@@ -124,6 +124,14 @@ class FlowTest(unittest.TestCase):
         np.testing.assert_allclose(forward[0], [0.0, 0.2], atol=1e-6)
         np.testing.assert_allclose(left[0], [0.2, 0.0], atol=1e-6)
 
+    def test_delta_angle_is_the_body_rotation_in_frd(self):
+        spin = Trajectory(z=Channel(offset=10.0), roll=Channel(rate=0.3), yaw=Channel(rate=0.5))
+        log = self.read(spin, times(50, 0.1, 0.01))  # first window is centred on roll = 0
+        np.testing.assert_allclose(log['delta_angle'][0], [0.3 * 0.02, 0.0, -0.5 * 0.02], atol=1e-12)
+        nose = Trajectory(z=Channel(offset=10.0), pitch=Channel(rate=0.2))  # FLU: nose down
+        log = self.read(nose, times(50, 0.1, 0.01))
+        np.testing.assert_allclose(log['delta_angle'][0], [0.0, -0.2 * 0.02, 0.0], atol=1e-12)
+
     def test_matches_the_ekf2_model_while_rotating_with_a_lever_arm(self):
         t_ns = times(50, 8)
         log = self.read(MOVING, t_ns, ARM)
