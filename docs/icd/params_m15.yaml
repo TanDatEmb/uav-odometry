@@ -92,6 +92,12 @@ params:
   - {name: eta_nack, value: 0.10, unit: "1", status: TREO, section: M13}
   - {name: t_h, value: 1.0, unit: s, status: TREO, section: M11}
   - {name: t21_eph_origin, value: 3.0, unit: m, status: TREO, section: M10}
+  - {name: sigma_range, value: null, unit: m, status: TREO, section: M5,
+     note: "Mid-360S range noise, to be taken from the datasheet (ADR-0005)"}
+  - {name: theta_vib, value: null, unit: rad, status: TREO, section: M5}
+  - {name: knn_max_dist, value: null, unit: m, status: TREO, section: M6}
+  - {name: imu_gap_noise_scale, value: null, unit: "1", status: TREO, section: M3}
+  - {name: o6_noise_scale, value: null, unit: "1", status: TREO, section: M3}
   - {name: k_sat, value: 0.95, unit: "1", status: TREO, section: M3}
   - {name: still_gyro_max, value: 0.02, unit: rad/s, status: TREO, section: L7}
   - {name: still_duration, value: 2.0, unit: s, status: TREO, section: L7}
