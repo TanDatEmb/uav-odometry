@@ -56,6 +56,11 @@ class EntryTest(unittest.TestCase):
         last = healthy(shared, 1000)
         self.assertGreater(first_fail(shared, last) - last, FRESH + DEB + IMU)
 
+    def test_must_fail_evaluating_only_when_a_measurement_is_fused(self):
+        state = FailState()
+        healthy(state, 1000)  # step() runs only next to fuse(), then every source goes silent
+        self.assertFalse(state.failed)  # still publishing, however much time passes
+
     def test_gap_shorter_than_the_limit_keeps_ev(self):
         state = FailState()
         last = healthy(state, 1000)

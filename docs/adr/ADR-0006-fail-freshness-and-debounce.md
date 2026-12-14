@@ -18,7 +18,9 @@ Checks: `ci/scripts/tests/test_spec_numeric_m13_fail.py`.
 2. Leave FAIL when a run of fused measurements (gaps at most `t_source_fresh`) spans at least
    `t_fail_debounce` and the newest is still fresh. A single measurement never leaves FAIL.
 3. Before the first fused measurement the state is FAIL (no EV).
-4. A measurement older than `t_last` changes nothing; replay does not recompute the FAIL state.
+4. Entry and exit are evaluated on every live IMU step of T1, also when nothing arrives. Only
+   `t_last` and `t_run` change at the first fusion of a measurement; a measurement older than
+   `t_last` changes nothing, and OOSM replay changes neither them nor the FAIL state.
 5. S24 becomes S24a (logger or auxiliary process killed, EV uninterrupted) and S24b (estimator
    killed, EV stops, PX4 behaves as in S16).
 6. New TREO row `t_source_fresh` with `value: null`.

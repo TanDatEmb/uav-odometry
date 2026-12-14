@@ -518,7 +518,7 @@ Ngừng EV là có chủ đích: EKF2 mất nguồn ngang và PX4 vào failsafe 
 \mathrm{FAIL\ (thoát)}\Leftrightarrow t_{last}-t_{run}\ge T_{deb}\ \wedge\ t-t_{last}\le T_{fresh}\ \Rightarrow\ \text{phát lại EV với }\sigma\text{ thật, phát sự kiện FAIL\_CLEARED (health + MCAP)}
 ```
 
-Một phép đo đơn lẻ không bao giờ thoát được FAIL. Lúc vào FAIL chuỗi được xoá. Trước phép đo đầu tiên trạng thái là FAIL (chưa phát EV). Phép đo đến trễ có t\_m ≤ t\_last không đổi t\_last, t\_run. Trạng thái FAIL chỉ cập nhật khi phép đo được hợp nhất lần đầu, không tính lại khi phát lại OOSM; checkpoint Tầng 2 (M16) lưu (t\_last, t\_run, FAIL).
+Một phép đo đơn lẻ không bao giờ thoát được FAIL. Lúc vào FAIL chuỗi được xoá. Trước phép đo đầu tiên trạng thái là FAIL (chưa phát EV). Phép đo đến trễ có t\_m ≤ t\_last không đổi t\_last, t\_run. Điều kiện vào và thoát được xét ở mọi bước IMU trực tiếp của T1, kể cả khi không còn phép đo nào đến. Chỉ t\_last và t\_run cập nhật khi phép đo được hợp nhất lần đầu. Phát lại OOSM không đổi t\_last, t\_run hay FAIL; checkpoint Tầng 2 (M16) lưu (t\_last, t\_run, FAIL).
 
 Odom không đổi F và không tăng counter khi thoát FAIL; PX4 tự reset vị trí về EV khi EV có lại sau timeout và tăng `xy_reset_counter` của nó (E28, `ev_pos_control.cpp`); M14 coi đó là reset của PX4 về cùng F. Chỉ OF trở lại thì σ vị trí vẫn lớn như đã lan truyền. Chưa kiểm: PX4 có tự rời chế độ failsafe khi EV có lại hay không (SITL, M4).
 
