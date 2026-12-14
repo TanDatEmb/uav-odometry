@@ -76,6 +76,16 @@ class SeedRunTest(unittest.TestCase):
     def test_too_few_seeds_is_not_a_pass(self):
         self.assertEqual(run_batch(make_harness, 'c0', [0], DELAY_NS, expected=22), 'INVALID')
 
+    def test_estimator_crash_makes_the_run_invalid_and_frees_the_lock(self):
+        class Crashing(StubEstimator):
+            def on_packet(self, t_ns, packet):
+                raise RuntimeError('boom')
+
+        harness = make_harness()
+        run = run_seed(harness, 'c0', 1, DELAY_NS, estimator=Crashing())
+        self.assertEqual((run.verdict, harness.state), ('INVALID', 'INVALID'))
+        self.assertEqual(run_seed(harness, 'c0', 2, DELAY_NS).verdict, 'PASS_DIAGNOSTIC')
+
     def test_dead_lidar_stream_makes_the_run_invalid(self):
         harness = make_harness()
         run = run_seed(harness, 'c0', 1, DELAY_NS, lidar_stops_ns=500 * MS)

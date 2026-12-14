@@ -67,15 +67,15 @@ def run_seed(
         harness.heartbeat(name, t_ns * 1e-9)
         return harness.check(t_ns * 1e-9, 0.0)
 
-    LockstepDriver(estimator, t2_delay_ns).run(streams, alive)
-    if harness.state != 'RUNNING':
-        return SeedRun(estimator.trace, 'INVALID')
     try:
+        LockstepDriver(estimator, t2_delay_ns).run(streams, alive)
+        if harness.state != 'RUNNING':
+            return SeedRun(estimator.trace, 'INVALID')
         (run_dir / 'trace.json').write_text(json.dumps(estimator.trace))
-    except OSError as err:
-        harness.invalidate(f'trace write failed: {err}')
+        passed = not check_lockstep(estimator.trace, t2_delay_ns)
+    except Exception as err:  # estimator crash or write error: never leave the run RUNNING
+        harness.invalidate(f'run failed: {err}')
         return SeedRun(estimator.trace, 'INVALID')
-    passed = not check_lockstep(estimator.trace, t2_delay_ns)
     return SeedRun(estimator.trace, harness.finish(passed))
 
 
@@ -90,7 +90,8 @@ def run_batch(
         first, second = (
             run_seed(make_harness(), commit, seed, t2_delay_ns, estimator=estimator_factory())
             for _ in range(2))
-        verdict = first.verdict if first.verdict != 'PASS_DIAGNOSTIC' else second.verdict
+        pair = (first.verdict, second.verdict)
+        verdict = 'INVALID' if 'INVALID' in pair else max(pair, key=lambda v: v.startswith('FAIL'))
         if verdict != 'INVALID' and trace_digest(first) != trace_digest(second):
             verdict = verdict.replace('PASS', 'FAIL')
         verdicts.append(verdict)
