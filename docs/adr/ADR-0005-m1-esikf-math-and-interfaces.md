@@ -1,6 +1,6 @@
 # ADR-0005: M1 ESIKF math and T1/T2 interface decisions
 
-- Status: Proposed
+- Status: Accepted (owner, project thread 2026-12-14, with decision 4 as written here)
 - Date: 2026-12-14
 - Items: M2, M3, M4, M8, M13, M15, ICD rows `ImuSample` and `LidarInfoPacket`
 
@@ -29,8 +29,10 @@ The text added to M2, M3, M4, M8, M13, M15 and the ICD table in this change. In 
 2. L7 covariance with the `theta`-`b_a` cross term.
 3. IMU gap over 20 ms: sub-steps of at most 5 ms with inflated noise; over 100 ms EV resumes only
    after an accepted LiDAR or GNSS position update.
-4. Saturation: bias rows of K zeroed (Joseph form) until the first accepted LiDAR or GNSS update
-   at or after the last saturated sample.
+4. Saturation: bias rows of K zeroed (Joseph form) until the first accepted LiDAR packet whose
+   `t_end` is at or after the last saturated sample. GNSS does not release the mask before that
+   scan; only while L6 is BLIND does an accepted GNSS position update at or after the last
+   saturated sample release it.
 5. Pose at `t_e`: wait for the next IMU sample; after 15 ms drop the scan and count it.
 6. `LidarInfoPacket.median_range_m`.
 7. Replay rings split by type, 201 state entries, at most 740 000 B.
@@ -43,12 +45,11 @@ The text added to M2, M3, M4, M8, M13, M15 and the ICD table in this change. In 
   that needs one cannot run until it is set.
 - `kMaxScanPoints` is 24 000 in `icd_structs.hpp` while `livox_scan_max_points` allows 50 000
   (dual return is about 40 000 points per scan).
-- Two rules in the Decision go beyond what was discussed and need a yes or no: EV resuming after a
-  gap over 100 ms only on LiDAR or GNSS position (decision 3; ADR-0001 also lets optical flow restore
-  EV after FAIL), and the length of the saturation mask window (decision 4).
 - The saturation mask leaves the cross-covariance in place after it ends.
 
 ## Consequences
 - C++ follows in later M1 work packages: `LidarInfoPacket` (+8 B), checkpoint state of 29 nominal
   values instead of 27, replay ring layout.
+- The work package that implements decision 4 tests the release rule, with a must-fail case where a
+  GNSS update before the covering scan, outside BLIND, releases the mask.
 - FAIL entry and exit are not decided here (issue #13).

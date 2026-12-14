@@ -147,7 +147,7 @@ Mẫu k+1 (ω\_m, a\_m) áp cho khoảng (t\_k, t\_{k+1}]. Mốc t\_m nằm gi�
 
 σ\_g, σ\_a, σ\_bg, σ\_ba từ Allan variance đo trên chính IMU; q\_ψ, q\_pf, q\_bh, q\_zt chỉnh theo NEES (nếu NEES quá tự tin theo yaw: thử FEJ hoặc chỉnh Q trước, D-d).
 
-**Bão hoà (O6):** mẫu không dùng để cập nhật bias khi tồn tại trục i với |ω\_m,i| ≥ k\_sat·FS\_g hoặc |a\_m,i| ≥ k\_sat·FS\_a. Cụ thể (ADR-0005): từ mẫu bão hoà đến hết gói LiDAR hoặc phép đo GNSS đầu tiên được nhận có t\_m không sớm hơn mẫu bão hoà cuối, các hàng K của b\_g (hoặc b\_a) đặt 0 và P cập nhật dạng Joseph; σ\_g² (hoặc σ\_a²) của mẫu bão hoà nhân `o6_noise_scale`.
+**Bão hoà (O6):** mẫu không dùng để cập nhật bias khi tồn tại trục i với |ω\_m,i| ≥ k\_sat·FS\_g hoặc |a\_m,i| ≥ k\_sat·FS\_a. Cụ thể (ADR-0005): từ mẫu bão hoà, các hàng K của b\_g (hoặc b\_a) đặt 0 và P cập nhật dạng Joseph cho đến hết gói LiDAR đầu tiên được nhận có t\_end không sớm hơn mẫu bão hoà cuối (scan chứa đoạn bão hoà hoặc scan sau nó). GNSS không tắt mặt nạ trước gói đó; chỉ khi L6 đang BLIND thì phép đo vị trí GNSS đầu tiên được nhận có t\_m không sớm hơn mẫu bão hoà cuối mới tắt được mặt nạ. σ\_g² (hoặc σ\_a²) của mẫu bão hoà nhân `o6_noise_scale`.
 
 ### M4. Điểm hợp lệ và khử méo
 
