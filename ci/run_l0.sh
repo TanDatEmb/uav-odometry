@@ -17,7 +17,7 @@ elif [[ "${ALLOW_NO_ROS2}" != "1" ]]; then
   exit 1
 fi
 if [[ "${ALLOW_NO_ROS2}" != "1" && ! -f livox_driver/third_party/livox_sdk2/sdk_core/CMakeLists.txt ]]; then
-  echo "ERROR: Livox-SDK2 submodule missing. Run: git submodule update --init --recursive" >&2
+  echo "ERROR: Livox-SDK2 submodule missing. Run: git submodule update --init livox_driver/third_party/livox_sdk2" >&2
   exit 1
 fi
 [[ "${L0_PREFLIGHT_ONLY}" == "1" ]] && exit 0

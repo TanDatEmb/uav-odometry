@@ -1,3 +1,7 @@
 [submodule "livox_driver/third_party/livox_sdk2"]
 	path = livox_driver/third_party/livox_sdk2
 	url = https://github.com/Livox-SDK/Livox-SDK2.git
+[submodule "third_party/PX4-Autopilot"]
+	path = third_party/PX4-Autopilot
+	url = https://github.com/TanDatEmb/PX4-Autopilot.git
+	branch = uav-odometry/release-1.18
