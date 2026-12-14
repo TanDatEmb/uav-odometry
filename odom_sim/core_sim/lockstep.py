@@ -3,6 +3,8 @@
 Stamps are int64 ns of sim time; wall time is never read. Events are delivered in stamp order; at
 equal stamps a due T2 packet comes first, then streams in name order. A scan stamped at its end
 time is processed by T2 at once and its packet reaches T1 exactly `t2_delay_ns` later.
+A sample whose value is None was lost on the way (injected): the source still counts as alive, the
+estimator does not see it.
 """
 import heapq
 
@@ -33,7 +35,9 @@ class LockstepDriver:
             if kind == _PACKET:
                 self.estimator.on_packet(t_ns, value)
                 continue
-            if name == SCAN_STREAM:
+            if value is None:
+                pass
+            elif name == SCAN_STREAM:
                 packet = self.estimator.on_scan(t_ns, scan_id, value)
                 heapq.heappush(queue, (self._due_ns(t_ns), _PACKET, name, scan_id, packet))
                 scan_id += 1
