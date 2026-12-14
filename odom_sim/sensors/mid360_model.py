@@ -45,16 +45,39 @@ def make_pattern(seed: int, n_points: int = POINTS_PER_SCAN) -> tuple[np.ndarray
     return offsets, dirs
 
 
+def _perturbed(d: np.ndarray, sigma_rad: float, rng: np.random.Generator) -> np.ndarray:
+    """Unit direction `d` turned by independent small angles about two axes normal to it."""
+    x, y, z = d
+    ax, ay, az = (y, -x, 0.0) if abs(z) < 0.9 else (0.0, z, -y)
+    norm = math.sqrt(ax * ax + ay * ay + az * az)
+    ax, ay, az = ax / norm, ay / norm, az / norm
+    u, v = rng.standard_normal(2) * sigma_rad
+    out = np.array([x + u * ax + v * (y * az - z * ay),
+                    y + u * ay + v * (z * ax - x * az),
+                    z + u * az + v * (x * ay - y * ax)])
+    return out / math.sqrt(out @ out)
+
+
 def simulate_scan(
     planes: list[Plane], pose: Pose, t_start_s: float, offsets_ns: np.ndarray, dirs: np.ndarray,
-    params_path=None,
+    params_path=None, *, rng: np.random.Generator | None = None, sigma_range_m: float = 0.0,
+    sigma_ang_rad: float = 0.0,
 ) -> Scan:
+    """With noise, the beam is cast `sigma_ang_rad` off its nominal direction and the point is
+    reported along the nominal one with `sigma_range_m` added to the range (M5)."""
+    if not all(math.isfinite(s) and s >= 0.0 for s in (sigma_range_m, sigma_ang_rad)):
+        raise ValueError('bad LiDAR sigma')
+    if rng is None and (sigma_range_m or sigma_ang_rad):
+        raise ValueError('LiDAR noise needs a generator')
     r_min, _ = require_m15_param('r_min', params_path)
     r_max, _ = require_m15_param('r_max', params_path)
     kept_t, kept_p = [], []
     for t_ns, d in zip(offsets_ns, dirs):
         rot, origin = pose(t_start_s + float(t_ns) * 1e-9)
-        d_w = rot @ d
+        beam = d
+        if sigma_ang_rad:
+            beam = _perturbed(d, sigma_ang_rad, rng)
+        d_w = rot @ beam
         best = None
         for plane in planes:
             denom = float(plane.n_in_w @ d_w)
@@ -64,6 +87,8 @@ def simulate_scan(
             if rng_m > 0.0 and (best is None or rng_m < best):
                 best = rng_m
         if best is not None and r_min <= best <= r_max:  # the nearest surface hides those behind it
+            if sigma_range_m:
+                best += sigma_range_m * rng.standard_normal()
             kept_t.append(t_ns)
             kept_p.append(best * d)  # range along the ray, in {L} at that instant
     return Scan(np.array(kept_t, dtype=np.int64), np.array(kept_p).reshape(-1, 3), t_start_s)
