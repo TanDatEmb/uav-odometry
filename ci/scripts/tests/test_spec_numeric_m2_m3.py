@@ -1,5 +1,5 @@
-"""Numeric checks for M2/M3 of docs/spec/architecture_rev126.md (ADR-0005): discrete Jacobians,
-covariance reset, L7 attitude/accelerometer-bias correlation, IMU gap sub-steps, O6 bias mask.
+"""Numeric checks for M2/M3 of docs/spec/architecture_rev126.md (ADR-0005): discrete Jacobian and
+process noise, covariance reset, L7 attitude/accelerometer-bias correlation, IMU gap sub-steps, O6 bias mask.
 Run: python3 -m unittest discover -s ci/scripts/tests"""
 import math
 import unittest
@@ -56,7 +56,7 @@ def discrete_error(dx, noise):
     return np.r_[log_so3(base[0].T @ out[0]), out[1] - base[1], out[2] - base[2], dx[9:15]]
 
 
-def phi_gd():
+def phi_formula():
     """The formulas written in M3."""
     theta = W * DT
     phi = np.eye(15)
@@ -64,9 +64,20 @@ def phi_gd():
     phi[3:6, 0:3], phi[3:6, 6:9] = -0.5 * R0 @ skew(A) * DT**2, np.eye(3) * DT
     phi[3:6, 12:15] = -0.5 * R0 * DT**2
     phi[6:9, 0:3], phi[6:9, 12:15] = -R0 @ skew(A) * DT, -R0 * DT
-    gd = np.zeros((15, 6))
-    gd[0:3, 0:3], gd[3:6, 3:6], gd[6:9, 3:6] = -jr(theta) * DT, -0.5 * R0 * DT**2, -R0 * DT
-    return phi, gd
+    return phi
+
+
+def continuous_f(r, w, a):
+    f = np.zeros((15, 15))
+    f[0:3, 0:3], f[0:3, 9:12], f[3:6, 6:9] = -skew(w), -np.eye(3), np.eye(3)
+    f[6:9, 0:3], f[6:9, 12:15] = -r @ skew(a), -r
+    return f
+
+
+def process_noise(f, dt):
+    """Q_d of M3. Noise densities are of the order of a MEMS IMU; only their ratios matter."""
+    n = np.diag(np.repeat([1e-8, 0.0, 1e-6, 1e-10, 1e-8], 3))  # theta, p, v, bg, ba
+    return n * dt + (f @ n + n @ f.T) * dt**2 / 2 + f @ n @ f.T * dt**3 / 3
 
 
 def numeric_jacobian(fn, n):
@@ -74,19 +85,44 @@ def numeric_jacobian(fn, n):
 
 
 class DiscreteJacobianTest(unittest.TestCase):
-    def test_phi_and_gd_match_finite_differences(self):
-        phi, gd = phi_gd()
+    def test_phi_matches_finite_differences(self):
         fd_phi = numeric_jacobian(lambda d: discrete_error(d, np.zeros(6)), 15)
-        fd_gd = numeric_jacobian(lambda n: discrete_error(np.zeros(15), n), 6)
-        self.assertLess(np.abs(phi - fd_phi).max(), TOL)
-        self.assertLess(np.abs(gd - fd_gd[:, :6]).max(), TOL)
+        self.assertLess(np.abs(phi_formula() - fd_phi).max(), TOL)
 
     def test_must_fail_first_order_identity_plus_f_dt(self):
-        f = np.zeros((15, 15))
-        f[0:3, 0:3], f[0:3, 9:12], f[3:6, 6:9] = -skew(W), -np.eye(3), np.eye(3)
-        f[6:9, 0:3], f[6:9, 12:15] = -R0 @ skew(A), -R0
+        f = continuous_f(R0, W, A)
         fd_phi = numeric_jacobian(lambda d: discrete_error(d, np.zeros(6)), 15)
         self.assertGreater(np.abs(np.eye(15) + f * DT - fd_phi).max(), TOL)
+
+
+class SplitIntervalTest(unittest.TestCase):
+    """Inserting a time stamp inside an IMU interval must not change the covariance."""
+
+    def one_and_two_steps(self, noise_of):
+        f = continuous_f(R0, np.zeros(3), A)
+        phi = np.eye(15) + f * DT / 2 + f @ f * (DT / 2)**2 / 2
+        half = noise_of(f, DT / 2)
+        return noise_of(f, DT), phi @ half @ phi.T + half
+
+    def worst_relative_difference(self, noise_of):
+        one, two = self.one_and_two_steps(noise_of)
+        scale = np.sqrt(np.outer(np.diag(two), np.diag(two)))
+        used = scale > 0
+        return (np.abs(one - two)[used] / scale[used]).max()
+
+    def test_split_interval_gives_the_same_covariance(self):
+        self.assertLess(self.worst_relative_difference(process_noise), 1e-2)
+        one, two = self.one_and_two_steps(process_noise)
+        for i, j in ((6, 6), (3, 6), (0, 6)):  # vv, pv, theta-v
+            self.assertAlmostEqual(one[i, j] / two[i, j], 1.0, delta=1e-3)
+
+    def test_must_fail_independent_sample_noise_per_sub_step(self):
+        def per_sample(f, dt):  # G_d (Q_c / dt) G_d^T on the accelerometer chain
+            g = np.zeros((15, 3))
+            g[3:6], g[6:9] = -0.5 * R0 * dt**2, -R0 * dt
+            return g @ g.T * 1e-6 / dt
+        one, two = self.one_and_two_steps(per_sample)
+        self.assertAlmostEqual(one[3, 3] / two[3, 3], 0.8, delta=0.01)  # q dt^3/4 against 5 q dt^3/16
 
 
 class ResetTest(unittest.TestCase):

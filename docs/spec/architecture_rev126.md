@@ -127,15 +127,19 @@ T1 chạy theo sự kiện, mỗi mẫu IMU một bước (200 Hz với cả hai
 Q_c=\mathrm{diag}\big(\sigma_g^2I_3,\ \sigma_a^2I_3,\ \sigma_{bg}^2I_3,\ \sigma_{ba}^2I_3,\ q_\psi,\ q_{pf}I_3,\ q_{bh},\ q_{zt}\big)
 ```
 
-**Lan truyền hiệp phương sai rời rạc (ADR-0005).** Φ\_d, G\_d là Jacobian của đúng phép truy hồi danh định ở trên (Φ = I + 𝐅Δt lệch quá 1e−6). Φ\_d = I trừ các khối:
+**Lan truyền hiệp phương sai rời rạc (ADR-0005).** Φ\_d là Jacobian của đúng phép truy hồi danh định ở trên (Φ = I + 𝐅Δt lệch quá 1e−6). Φ\_d = I trừ các khối:
 
 ```latex
 \Phi_{\theta\theta}=\mathrm{Exp}(-\bar\omega\Delta t),\ \ \Phi_{\theta b_g}=-J_r(\bar\omega\Delta t)\Delta t,\ \ \Phi_{p\theta}=-\tfrac12\hat R[\bar a]_\times\Delta t^2,\ \ \Phi_{pv}=I\Delta t,\ \ \Phi_{pb_a}=-\tfrac12\hat R\Delta t^2,\ \ \Phi_{v\theta}=-\hat R[\bar a]_\times\Delta t,\ \ \Phi_{vb_a}=-\hat R\Delta t
 ```
 
+Nhiễu quá trình rời rạc hoá theo mật độ phổ liên tục, không coi mỗi bước là một mẫu nhiễu độc lập (cách đó làm P đổi 25 % chỉ vì tách một khoảng làm đôi). Với 𝐅 và 𝐆 liên tục ở trên, N = 𝐆 Q\_c 𝐆ᵀ:
+
 ```latex
-G_{\theta n_g}=-J_r(\bar\omega\Delta t)\Delta t,\ \ G_{pn_a}=-\tfrac12\hat R\Delta t^2,\ \ G_{vn_a}=-\hat R\Delta t,\ \ G_{RW}=I\Delta t,\qquad P^-=\Phi_dP\Phi_d^\top+G_d\,\frac{Q_c}{\Delta t}\,G_d^\top
+Q_d=N\Delta t+\big(\mathbf F N+N\mathbf F^\top\big)\frac{\Delta t^2}{2}+\mathbf F N\mathbf F^\top\frac{\Delta t^3}{3},\qquad P^-=\Phi_dP\Phi_d^\top+Q_d
 ```
+
+Chuỗi gia tốc → vận tốc → vị trí được tích đúng nên không đổi khi tách khoảng; các số hạng bị bỏ (từ 𝐅² trở lên) rất nhỏ ở dt ≤ 5 ms.
 
 Mẫu k+1 (ω\_m, a\_m) áp cho khoảng (t\_k, t\_{k+1}]. Mốc t\_m nằm giữa hai mẫu (phép đo trễ, tư thế tại t\_e) được tách thành hai bước cùng dùng mẫu k+1, khi chạy đúng thứ tự cũng như khi phát lại.
 

@@ -10,6 +10,7 @@ Checks: `ci/scripts/tests/test_spec_numeric_m2_m3.py`.
 
 1. `Phi = I + F dt` differs from the Jacobian of the M3 recursion by more than the 1e-6 limit of
    AGENTS.md (about 3e-4 at 5 rad/s, 5 ms).
+   A per-sample noise model also makes `P` depend on where an interval is split (25 % in position).
 2. The first-order reset differs by about 8e-4 for a 0.07 rad correction.
 3. L7 had no initial covariance; a block-diagonal one drops the attitude / accelerometer-bias term.
 4. `dt <= 20 ms` as a reject rule locks the filter out after one gap if the reference time is kept,
@@ -23,7 +24,8 @@ Checks: `ci/scripts/tests/test_spec_numeric_m2_m3.py`.
 
 ## Decision
 The text added to M2, M3, M4, M8, M13, M15 and the ICD table in this change. In short:
-1. Discrete `Phi_d`, `G_d` with `Q_c / dt`; reset `G = blockdiag(J_r(dtheta), I)`.
+1. Discrete `Phi_d`; process noise from the continuous densities
+   (`Q_d = N dt + (F N + N F^T) dt^2/2 + F N F^T dt^3/3`, `N = G Q_c G^T`); reset `G = blockdiag(J_r(dtheta), I)`.
 2. L7 covariance with the `theta`-`b_a` cross term.
 3. IMU gap over 20 ms: sub-steps of at most 5 ms with inflated noise; over 100 ms EV resumes only
    after an accepted LiDAR or GNSS position update.
