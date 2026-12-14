@@ -61,9 +61,9 @@ def simulate_scan(
             if abs(denom) < 1e-12:
                 continue
             rng_m = (plane.c_m - float(plane.n_in_w @ origin)) / denom
-            if r_min <= rng_m <= r_max and (best is None or rng_m < best):
+            if rng_m > 0.0 and (best is None or rng_m < best):
                 best = rng_m
-        if best is not None:
+        if best is not None and r_min <= best <= r_max:  # the nearest surface hides those behind it
             kept_t.append(t_ns)
             kept_p.append(best * d)  # range along the ray, in {L} at that instant
     return Scan(np.array(kept_t, dtype=np.int64), np.array(kept_p).reshape(-1, 3), t_start_s)

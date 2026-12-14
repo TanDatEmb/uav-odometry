@@ -61,6 +61,14 @@ class PatternTest(unittest.TestCase):
         beyond = scan_with(straight_pose, Plane(np.array([1.0, 0.0, 0.0]), 150.0))
         self.assertEqual(len(beyond.offset_time_ns), 0)  # farther than r_max for every ray
 
+    def test_surface_closer_than_r_min_hides_the_wall_behind_it(self):
+        near, far = Plane(np.array([1.0, 0.0, 0.0]), 0.05), Plane(np.array([1.0, 0.0, 0.0]), 10.0)
+        rays = np.array([[1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]])
+        scan = simulate_scan([far, near, Plane(np.array([1.0, 0.0, 0.0]), -10.0)],
+                             lambda _: (np.eye(3), np.zeros(3)), 0.0, np.zeros(2, np.int64), rays)
+        # +x is blocked by the near surface; -x still sees its wall
+        self.assertTrue(np.allclose(scan.points_in_l_m, [[-10.0, 0.0, 0.0]]))
+
 
 class PerPointTimeTest(unittest.TestCase):
     def test_golden_wall_is_distorted_by_v_dt_and_deskew_removes_it(self):
