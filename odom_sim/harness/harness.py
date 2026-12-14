@@ -7,8 +7,12 @@ the PX4 hang timeout is wall time counted from process start (ADR-0004).
 import json
 import os
 import pathlib
+import platform
+import sys
 import time
 from collections.abc import Callable, Iterable
+
+import numpy
 
 from odom_sim.harness.run_lock import RunLock, RunLockBusy
 from odom_tools import require_m15_param
@@ -85,6 +89,8 @@ class Harness:
         streams: Iterable[str] = (), sim_s: float = 0.0,
     ) -> pathlib.Path:
         run_id = f'{commit}_s{seed}_{time.time_ns()}'
+        versions = {'python': platform.python_version(), 'numpy': numpy.__version__, **(versions or {})}
+        print(f'harness: commit={commit} seed={seed} versions={versions}', file=sys.stderr)
         try:
             self._lock.acquire(run_id)
         except RunLockBusy as err:
@@ -95,7 +101,7 @@ class Harness:
             self._recover_unfinished()
             self.run_dir = self._new_run_dir(run_id)
             self._meta = {
-                'run_id': run_id, 'commit': commit, 'seed': seed, 'versions': versions or {},
+                'run_id': run_id, 'commit': commit, 'seed': seed, 'versions': versions,
                 'diagnostic': self.diagnostic}
             self._goto('PRECHECK')
             for check in self._prechecks:

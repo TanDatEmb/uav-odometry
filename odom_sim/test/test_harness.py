@@ -88,7 +88,7 @@ class HarnessTest(unittest.TestCase):
         run_dir = harness.start('abc', 7, 0.0, versions={'px4': 'deadbeef'})
         meta = json.loads((run_dir / 'run.json').read_text())
         self.assertEqual((meta['state'], meta['seed'], meta['commit']), ('RUNNING', 7, 'abc'))
-        self.assertEqual(meta['versions'], {'px4': 'deadbeef'})
+        self.assertEqual(meta['versions']['px4'], 'deadbeef')  # added to the tool versions
         self.assertEqual(harness.finish(True), 'PASS_DIAGNOSTIC')  # both timeouts are TREO
         saved = json.loads((run_dir / 'run.json').read_text())
         self.assertEqual((saved['state'], saved['diagnostic']), ('UNLOCKED', True))

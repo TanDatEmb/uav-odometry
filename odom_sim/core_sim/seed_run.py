@@ -13,7 +13,7 @@ import numpy as np
 
 from odom_sim.core_sim.lockstep import SCAN_STREAM, LockstepDriver, check_lockstep
 from odom_sim.core_sim.stub_estimator import StubEstimator
-from odom_sim.harness.harness import batch_verdict
+from odom_sim.harness.harness import HarnessRefused, batch_verdict
 from odom_sim.sensors.mid360_model import SCAN_PERIOD_S, Plane, make_pattern, simulate_scan
 
 IMU_PERIOD_NS = 5_000_000  # 200 Hz, spec T1 rate
@@ -92,9 +92,13 @@ def run_batch(
         return 'INVALID'  # a repeated seed adds no coverage
     verdicts = []
     for seed in seeds:
-        first, second = (
-            run_seed(make_harness(), commit, seed, t2_delay_ns, estimator=estimator_factory())
-            for _ in range(2))
+        try:
+            first, second = (
+                run_seed(make_harness(), commit, seed, t2_delay_ns, estimator=estimator_factory())
+                for _ in range(2))
+        except HarnessRefused:  # a seed that could not start is missing evidence, not a skip
+            verdicts.append('INVALID')
+            continue
         pair = (first.verdict, second.verdict)
         verdict = 'INVALID' if 'INVALID' in pair else max(pair, key=lambda v: v.startswith('FAIL'))
         if verdict != 'INVALID' and trace_digest(first) != trace_digest(second):
