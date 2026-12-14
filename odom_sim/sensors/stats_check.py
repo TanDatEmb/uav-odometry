@@ -42,3 +42,10 @@ def check_gauss_markov(error: np.ndarray, sigma, tau_s: float, rate_hz: float) -
     lag1 = np.sum(centred[1:] * centred[:-1], axis=0) / np.sum(centred**2, axis=0)
     return (_compare('sigma', centred.std(axis=0), np.broadcast_to(sigma, error.shape[1]))
             + _compare('lag-1 correlation', lag1, np.full(error.shape[1], a)))
+
+
+def check_sigma(error: np.ndarray, sigma) -> list[str]:
+    """Standard deviation of each column of a white error."""
+    if len(error) < MIN_EFFECTIVE_SAMPLES:
+        raise ValueError(f'log of {len(error)} samples is too short')
+    return _compare('sigma', error.std(axis=0), np.broadcast_to(sigma, error.shape[1]))
