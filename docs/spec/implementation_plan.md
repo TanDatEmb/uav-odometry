@@ -31,7 +31,7 @@ nhất giữa bản chỉ đạo và rev 126 đã chốt ở `docs/adr/ADR-0001-
 | WP-M0-05 | Kiểm tách OctVox/HKNN không ROS; toạ độ double/khối; đo kích thước bản đồ | L5, M1, D-b, F10 | sai số > 1 mm ở 20 km |
 | WP-M0-06 | scoring (khớp evo ≤ 1 mm), extrinsic_check, timesync_check | N7 | tiêm sai vượt ngưỡng phải báo TRƯỢT |
 | WP-M0-07 | FlightRecorder M16 (Tầng 1–3, checkpoint 5 s), log_analyzer | M16, F16 | Boot Header hỏng bị từ chối; `kill -9` file trước mốc mở được |
-| WP-M0-08 | body_mask_calib 2D | M5, F5, D-f | đứng yên cạnh tường bị từ chối |
+| WP-M0-08 | Lọc thân máy theo bán kính khung (ADR-0007) | M4, M5, F5 | bán kính thiếu so với khung phải TRƯỢT |
 | WP-M0-09 | odom_sim: ENV-A…H, Mid-360S có offset_time, fault_injector, harness, core_sim | N7, F15 | harness bắt được tiến trình chồng |
 | WP-M0-10 | Manifest tuning/held-out, tổng nghiệm thu Cổng Bậc 2, tag `m0.0` | M15, D-e | — |
 | WP-M0-11 | Quy trình SE tinh gọn (SEMP, Gap Analysis, `registers.yaml`, CI guard, ESER-002) | ESER-002, SEMP | Đóng finding/chấp nhận rủi ro thiếu bằng chứng hoặc vượt ngân sách phải báo TRƯỢT |
@@ -41,10 +41,10 @@ nhất giữa bản chỉ đạo và rev 126 đã chốt ở `docs/adr/ADR-0001-
 > **Pilot áp dụng & cổng mở M1 (ESER-002):** `WP-M0-05` (OctVox/HKNN, thử được ngay trên máy dev) là WP thí điểm quy trình mới (kiểm chứng ngân sách sai số `ASM-03`, `BDG-04` và độ chụm bộ nhớ trước M1). Trước khi mở M1 phải chốt kiến trúc Navigation Integrity (`#16`), đóng `BDG-01`/`BDG-02` (`#14`), tách `S24`/`T_fail` (`#13`), và duy trì Hazard Register bay R&D (`HAZ-01..04`). Các phép thử cần phần cứng bay thật / Orin NX HIL gắn ở cổng M5.
 
 ## 3. M1 → M5 (mở sau Cổng Bậc 2)
-- M1 lõi LIO: math + FilterState + EsikfEstimator; ScanPreprocessor + BodyMask + ScanUndistort;
+- M1 lõi LIO: math + FilterState + EsikfEstimator; ScanPreprocessor (lọc thân máy) + ScanUndistort;
   ScanRegistration + DegeneracyAnalyzer; LocalMap + M8 + LockstepRunner + CI L1.
-- M2 giao diện PX4: FrameTracker (M10), đồng bộ setpoint (M14), odom_ros, mặt nạ thật + CAD.
-- M3 đa nguồn: GnssModel, Baro/Mag/OF/Range, O6, tag 𝒢, FFT rung.
+- M2 giao diện PX4: FrameTracker (M10), đồng bộ setpoint (M14), odom_ros, `c_body`/`r_body` thật, tag 𝒢 và bản ghi khi cánh quay (ASM-07).
+- M3 đa nguồn: GnssModel, Baro/Mag/OF/Range, O6, FFT rung.
 - M4 mất/có lại LiDAR: LidarMode (M11), nhân bản 27×27 (M12), đứt UDP, FAIL khi mất cả LiDAR + GNSS + OF (ADR-0001).
 - M5 bền vững: OosmBuffer, Watchdog, TSD, τ_LI; health 1 Hz xuống GCS; chốt TREO trên tuning_set,
   đánh giá trên held-out; HIL; mở Bậc 3.

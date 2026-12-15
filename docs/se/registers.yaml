@@ -209,6 +209,14 @@ assumptions:
     due_gate: M2
     impact_if_false: "A trigger during a long export is ignored while the incident is claimed, and the next incident window starts with a gap of up to the export duration"
     status: UNVERIFIED
+  - id: ASM-07
+    statement: "With propellers spinning, returns caused by the airframe that land outside r_body are rejected by the accepted tag set and do not enter the map."
+    basis: "ADR-0007 replaces the angular body mask with a ball; behaviour of Mid-360S tag bits on moving blades is not measured"
+    owner: lio_lead
+    method: "Record raw points with tags on the real sensor with propellers spinning and known clearance; count returns outside r_body kept by the tag set and check none enter the map"
+    due_gate: M2
+    impact_if_false: "Ghost obstacles that move with the vehicle enter the map; an angular mask has to be added"
+    status: UNVERIFIED
 
 risks_and_hazards:
   - id: HAZ-01
@@ -254,6 +262,17 @@ risks_and_hazards:
     residual_risk: "Residual severe weather / structural failure outside ODD -> abort R&D flight"
     owner: owner
     gate: M4_M5
+    status: OPEN
+  - id: HAZ-05
+    kind: hazard
+    title: "Airframe or blade returns outside the body ball enter the map (ADR-0007)"
+    severity: high
+    cause: "Mixed returns behind arms or blades beyond r_body, or r_body set smaller than the airframe; no in-flight leak count"
+    consequence: "Ghost obstacles attached to the vehicle; wrong registration"
+    mitigation: "Accepted tag set (M4), required c_body/r_body without defaults, SITL undersized-radius must-fail, ASM-07 recording before M2 closes"
+    residual_risk: "Open until ASM-07 is measured"
+    owner: lio_lead
+    gate: M2
     status: OPEN
   - id: RSK-01
     kind: risk

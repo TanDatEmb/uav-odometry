@@ -92,7 +92,7 @@ Use the `commit` and `pr` skills.
 | `livox_driver/` | ROS 2 package: SDK2, packet decode, PTP only, PointCloud2 + Imu (m/s²) | never includes `odom_*` |
 | `odom_core/` | Pure C++17 filter and LIO (M1–M16) | no ROS, no `px4_msgs` |
 | `odom_ros/` | Thin rclcpp wrappers; the only ENU/FLU ↔ NED/FRD conversion | |
-| `odom_tools/` | body mask, extrinsic and timesync checks, scoring, log analyzer | each tool has a golden test and a must-fail case |
+| `odom_tools/` | extrinsic and timesync checks, scoring, log analyzer | each tool has a golden test and a must-fail case |
 | `odom_sim/` | Gazebo worlds ENV-A…H, core-sim, fault injector, harness, scenarios S01–S24 | |
 | `px4_config/1.18/` | EKF2 parameters, extra DDS topics, FC parameter read-back | |
 | `datasets/manifests/` | tuning, held-out and golden bag manifests with SHA256 | data itself never committed |
