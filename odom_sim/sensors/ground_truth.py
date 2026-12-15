@@ -7,6 +7,8 @@ Time is int64 nanoseconds. The 1 ms limit is that spec row's criterion, not an M
 import math
 from dataclasses import dataclass
 
+import numpy as np
+
 MAX_TIME_OFFSET_MS = 1.0
 
 
@@ -66,3 +68,46 @@ def check_time_alignment(
         return [f'stream lengths differ or empty: {len(gt_t_ns)} vs {len(sensor_t_ns)}']
     worst_ms = max(abs(g - s) for g, s in zip(gt_t_ns, sensor_t_ns)) / 1.0e6
     return [f'time offset {worst_ms:.3f} ms exceeds {max_offset_ms} ms'] if worst_ms > max_offset_ms else []
+
+
+def estimate_lag_ms(
+    gt_t_ns: list[int], gt_yaw_rad: list[float], gyro_t_ns: list[int], gyro_z_radps: list[float],
+    search_ms: float = 50.0, step_ms: float = 0.1, rule: str = 'end_of_step',
+) -> float:
+    """Stamp lag of the gyro stream behind ground truth, from content and not from stamps.
+
+    Finds tau for which the integrated level-flight yaw rate, read at t + tau, differs from
+    ground-truth yaw by the most nearly constant offset. Needs a yaw rate that varies.
+    Gazebo only. `rule` is how a sample is integrated: 'end_of_step' is what Gazebo does (the
+    sample stamped t drives the step ENDING at t, measured by `step_convention_errors`);
+    'trapezoid' treats samples as instantaneous, as an estimator would, and reads half a step
+    (2 ms at 250 Hz) later on the same data.
+    """
+    gt_t = np.array(gt_t_ns, dtype=np.int64)
+    gyro_t = np.array(gyro_t_ns, dtype=np.int64)
+    rate = np.array(gyro_z_radps, dtype=float)
+    reach_ns = int(search_ms * 1.0e6)
+    inside = (gt_t - reach_ns >= gyro_t[0]) & (gt_t + reach_ns <= gyro_t[-1])
+    if inside.sum() < 10:
+        raise ValueError('gyro stream does not cover the ground-truth window')
+    held = rate[1:] if rule == 'end_of_step' else 0.5 * (rate[1:] + rate[:-1])
+    turned = np.concatenate(([0.0], np.cumsum(held * np.diff(gyro_t) * 1.0e-9)))
+    yaw = np.unwrap(np.array(gt_yaw_rad, dtype=float))[inside]
+    lags_ms = np.arange(-search_ms, search_ms + step_ms / 2, step_ms)
+    spread = [np.var(yaw - np.interp(gt_t[inside] + lag * 1.0e6, gyro_t, turned)) for lag in lags_ms]
+    return float(lags_ms[int(np.argmin(spread))])
+
+
+def step_convention_errors(
+    t_ns: list[int], yaw_rad: list[float], rate_z_radps: list[float],
+) -> dict[str, float]:
+    """Largest per-step yaw mismatch (rad) of three readings of a gyro sample."""
+    worst = {'end_of_step': 0.0, 'start_of_step': 0.0, 'trapezoid': 0.0}
+    for k in range(1, len(t_ns)):
+        dt = (t_ns[k] - t_ns[k - 1]) * 1.0e-9
+        turned = angle_diff_rad(yaw_rad[k], yaw_rad[k - 1])
+        now, before = rate_z_radps[k], rate_z_radps[k - 1]
+        for name, rate in (('end_of_step', now), ('start_of_step', before),
+                           ('trapezoid', 0.5 * (now + before))):
+            worst[name] = max(worst[name], abs(turned - rate * dt))
+    return worst
