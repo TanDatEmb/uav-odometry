@@ -308,9 +308,8 @@ def step_run(out: pathlib.Path) -> dict:
     time.sleep(1.0)  # let the last messages arrive
     step_s = world_step_s(STEP_WORLD.read_text())
     step_ns = round(step_s * 1.0e9)
-    # Raw messages (3 of 16 runs): Gazebo's pose publisher sent the same yaw at iterations 1 and 2;
-    # from iteration 3 on, pose and rate match every step. Stamps up to the first
-    # GAZEBO_START_STEPS iterations are left out; a stale pose later in the run still fails.
+    # Raw messages (3 of 16 runs): the pose publisher sent the same yaw at iterations 1 and 2;
+    # from 3 on pose and rate match. Stamps up to GAZEBO_START_STEPS are left out; later ones fail.
     times = [t for t in sorted(set(yaw) & set(rate)) if t > GAZEBO_START_STEPS * step_ns]
     if len(times) < 100 or times[-1] - times[0] != step_ns * (len(times) - 1):
         return {'steps': len(times), 'step_s': step_s, 'passed': False}
