@@ -255,9 +255,11 @@ def ground_truth_run(wd: pathlib.Path, out: pathlib.Path, commit: str) -> dict:
     result['passed'] = bool(
         motion_ok and abs(lag_ms) <= MAX_TIME_OFFSET_MS
         and abs(shifted_ms - lag_ms - 20.0) <= MAX_TIME_OFFSET_MS)
-    result['verdict'] = harness.finish(result['passed'])
+    result['verdict'] = harness.finish(result['passed'])  # INVALID if the record cannot be written
     result['must_fail_silent_stream'] = silent_stream_check(out, gcs, streams, commit)
-    result['passed'] = result['passed'] and 'stream silent' in result['must_fail_silent_stream']
+    result['passed'] = bool(
+        result['passed'] and result['verdict'].startswith('PASS')
+        and 'stream silent' in result['must_fail_silent_stream'])
     return result
 
 
