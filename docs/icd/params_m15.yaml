@@ -35,8 +35,6 @@ params:
      basis: "E[w z^2] = P(|Z| <= k_H)"}
   - {name: accel_unit_band, value: 1.0, unit: m/s^2, status: DUYET, section: M15,
      basis: "||a|| in [gamma - 1, gamma + 1] at rest; tolerates MEMS bias, catches double g scaling"}
-  - {name: h_stand_min, value: 1.5, unit: m, status: DUYET, section: M5,
-     basis: "ground stays outside r_lim for every attitude"}
   - {name: sigma_anchor_p, value: 1.0e-3, unit: m, status: DUYET, section: M10,
      basis: "<< 0.05 m; keeps P positive definite"}
   - {name: sigma_anchor_psi, value: 1.0e-4, unit: rad, status: DUYET, section: M10}
@@ -101,12 +99,6 @@ params:
   - {name: k_sat, value: 0.95, unit: "1", status: TREO, section: M3}
   - {name: still_gyro_max, value: 0.02, unit: rad/s, status: TREO, section: L7}
   - {name: still_duration, value: 2.0, unit: s, status: TREO, section: L7}
-  - {name: mask_w_c, value: 1.0, unit: s, status: TREO, section: M5}
-  - {name: mask_h_min, value: 0.9, unit: "1", status: TREO, section: M5}
-  - {name: mask_r_lim, value: 1.5, unit: m, status: TREO, section: M5}
-  - {name: mask_dr_veil, value: null, unit: m, status: TREO, section: M5}
-  - {name: mask_theta_exc, value: null, unit: deg, status: TREO, section: M5}
-  - {name: mask_iou_min, value: 0.95, unit: "1", status: TREO, section: M5}
   - {name: t_log_cpu_max, value: 0.05, unit: "1", status: TREO, section: M16}
   - {name: tier1_bandwidth_max, value: 0.8, unit: MB/s, status: TREO, section: M16}
   - {name: t_stall, value: null, unit: s, status: TREO, section: M16}

@@ -28,7 +28,7 @@
   prior table by `scan_id`; T2 owns the local map, candidate buffer and quality ladder.
 - The watchdog runs on its own monotonic timer, on a core different from T1 (or at higher
   priority), so it still runs when T1 hangs.
-- Parameters, body mask and extrinsics are immutable after initialisation.
+- Parameters and extrinsics (body ball included) are immutable after initialisation.
 - Map coordinates are `double` or block-local (double block origin, float offset).
 
 ## Size limits (CI enforced)

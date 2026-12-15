@@ -1,6 +1,6 @@
 # ADR-0007: filter the airframe with a radius cut; noise filtering stays separate
 
-- Status: Proposed
+- Status: Accepted (owner, project thread 2026-12-15)
 - Date: 2026-12-15
 - Items: N3, N4, F5, L1a, M4, M5 (body-mask part), M15, M16, ICD rows `body_mask.yaml` and `extrinsics.yaml`,
   `h_stand_min`, `mask_*`, WP-M0-08, Gate Bậc 2
@@ -48,7 +48,7 @@ Mid-360 (`blind: 0.5`). None of the first two is simpler, and neither removes th
   no upper limit is invented here.
 
 ## Consequences
-- After acceptance, in this PR: spec text (N3, N4, L1, L1a, M4, M5, M15, M16, ICD rows, tool section, F5,
+- In this PR: spec text (N3, N4, L1, L1a, M4, M5, M15, M16, ICD rows, tool section, F5,
   repository layout, must-fail table, gate item, D-f), `params_m15.yaml`, implementation plan, and a
   register row `ASM-07` UNVERIFIED (due M2): with propellers spinning, returns beyond `r_body` caused by
   the airframe are rejected by the noise layer and do not enter the map. If false, add an angular mask.

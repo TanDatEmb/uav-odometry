@@ -14,7 +14,7 @@ Chưa viết code cho tới khi đủ 4 thứ trong hồ sơ này được duy�
 | N1 | Đánh giá LIO theo **chất lượng dữ liệu đang nhận**, không theo độ cao | Trạng thái LIO lấy từ số điểm hợp lệ, trị riêng ma trận thông tin, tỷ lệ inlier, phần dư chuẩn hoá. Không có ngưỡng độ cao nào |
 | N2 | Cái cần thấy là **vật thể xung quanh**, không phải mặt đất | Không có điều kiện "thấy đất". Trục nào không có cấu trúc khoá thì trục đó suy biến, đo bằng trị riêng |
 | N3 | Tầm LiDAR không có ngưỡng cứng 40 m; điểm xa chỉ kém chính xác hơn | Dùng mọi điểm trong 0.1–100 m (cut-off của Mid-360S). Trọng số mỗi điểm theo σ(r): xa thì σ lớn, gần thì chính xác hơn |
-| N4 | Lọc phản xạ từ thân máy (vòng bảo vệ) bằng mặt nạ hiệu chỉnh trên thiết bị | Công cụ hiệu chỉnh chạy được cả SITL lẫn máy thật; mặt nạ là file có phiên bản, gắn với khung máy và số serial LiDAR |
+| N4 | Lọc điểm của chính máy bay (khung, arm, motor, cánh quạt) theo bán kính khung; lọc nhiễu điểm là lớp riêng (ADR-0007) | `c_body` và `r_body` đo trên khung thật, nằm trong `extrinsics.yaml`, không có mặc định; thiếu thì không arm |
 | N5 | RTK chỉ dùng cho bay đánh giá | Bay thường không cần RTK. Bay đánh giá ghi RTK làm ground truth, không đưa vào bộ lọc. Thứ tự bắt buộc: SITL gz → dataset → bay thật; chỉ bay thật khi SITL và dataset đã đạt |
 | N6 | Một nền LIO đã kiểm chứng + phần thêm trực giao (không "lẩu") | Nền OctVox/HKNN + IEKF; mỗi phần thêm có lý do và số đo riêng |
 | N7 | Công cụ test cũng phải được chứng minh đúng | Mỗi công cụ có test vàng với sai số biết trước và một biến thể "phải trượt" |
@@ -37,7 +37,7 @@ Tám khối, hai luồng. T2 (10 Hz) biến mỗi scan thành một gói thông 
 | --- | --- | --- | --- | --- |
 | L0 Driver và thời gian | Livox Mid-360S qua Ethernet | Package `livox_driver` trong repo (viết mới, tham khảo CP: SDK2 nhúng, gói spherical, chỉ nhận thời gian PTP, theo dõi đứt UDP); `ptp4l` trên Orin làm master; driver đổi gia tốc g → m/s² đúng một lần ở biên ROS; bỏ tia no-return (depth 0) khỏi LIO | ScanFrame, ImuSample |  |
 | L1 Tiền xử lý | ScanFrame thô | Lọc điểm theo U\_j (M4); bỏ NaN / trùng; hạ mẫu voxel thích nghi; gán σ\_j (M5) | Điểm sạch kèm σ | M15 |
-| L1a Mặt nạ thân | File `body_mask` (§công cụ hiệu chỉnh) | Lưới góc 2D trong khung LiDAR, ô lõi và ô viền (M5) | Số điểm bị bỏ mỗi scan (giám sát) | M5, M15 |
+| L1a Lọc thân máy | Điểm + `c_body`, `r_body` (`extrinsics.yaml`) | Bỏ mọi điểm trong hình cầu bao khung (M5, ADR-0007) | Số điểm bị bỏ mỗi scan (giám sát) | M5 |
 | L2 Khử méo | Điểm + IMU của cửa sổ scan | Lan truyền IMU trong scan, đưa mọi điểm về thời điểm t\_end; cùng chuỗi IMU nhân quả với T1 (M4) | Scan đã khử méo tại t\_end | M4 |
 | L3 Đăng ký scan | Scan tại t\_end + tiên nghiệm từ T1 + bản đồ | Point-to-plane, kNN trong OctVox (HKNN); IEKF có cổng theo hiệp phương sai và trọng số Huber (M6) | Gói (Λ, η, T\_lin, scan\_id) + Q₁–Q₅, s (M6, M11) | M6, M15 |
 | L4 Suy biến và chất lượng | H, phần dư | Chuẩn hoá, trị riêng, α theo hướng, chiếu gói (M7); thang chất lượng (M11) | Gói đã chiếu + `lio_quality` | M15 |
@@ -52,7 +52,7 @@ Tám khối, hai luồng. T2 (10 Hz) biến mỗi scan thành một gói thông 
 
 ## Chất lượng dữ liệu LIO
 
-Định nghĩa chỉ số, trạng thái GOOD / DEGRADED / BLIND, phán quyết từng gói và ngưỡng: xem M7, M8, M11, M15. **Công bố:** `lio_quality` 10 Hz cho planner và log: trạng thái, 6 giá trị ρ\_k, N\_in, tỉ lệ inlier, s = χ²/dof, số điểm bị mặt nạ thân bỏ. Planner dùng σ và trạng thái này để nới biên và giới hạn tốc độ, không dùng độ cao.
+Định nghĩa chỉ số, trạng thái GOOD / DEGRADED / BLIND, phán quyết từng gói và ngưỡng: xem M7, M8, M11, M15. **Công bố:** `lio_quality` 10 Hz cho planner và log: trạng thái, 6 giá trị ρ\_k, N\_in, tỉ lệ inlier, s = χ²/dof, số điểm bị lọc thân máy bỏ. Planner dùng σ và trạng thái này để nới biên và giới hạn tốc độ, không dùng độ cao.
 
 ## Kiến trúc toán học
 
@@ -160,10 +160,10 @@ p_j^L=r_j\,[\cos e_j\cos a_j,\ \cos e_j\sin a_j,\ \sin e_j]^\top,\qquad u_j=p_j^
 Điểm được dùng khi và chỉ khi (không có điều kiện nào theo độ cao):
 
 ```latex
-U_j\;\Leftrightarrow\; r_{\min}\le r_j\le r_{\max}\ \wedge\ \neg\,\mathrm{masked}(p_j^L)\ \wedge\ \mathrm{ptp}_j=1\ \wedge\ \mathrm{tag}_j\in\mathcal G
+U_j\;\Leftrightarrow\; r_{\min}\le r_j\le r_{\max}\ \wedge\ \neg\,\mathrm{body}(p_j^L)\ \wedge\ \mathrm{ptp}_j=1\ \wedge\ \mathrm{tag}_j\in\mathcal G
 ```
 
-r\_j = 0 (no-return) vi phạm r\_min nên bị loại. masked(·) ở M5; 𝒢 là tập tag được nhận (kiểm bằng kịch bản mưa/bụi/kính).
+r\_j = 0 (no-return) vi phạm r\_min nên bị loại. body(·) ở M5. 𝒢 là tập tag được nhận: lớp lọc nhiễu, và là lớp duy nhất chặn điểm nhiễu do arm, cánh quạt rơi ngoài `r_body` (ADR-0007); chốt ở M2 sau khi ghi trên cảm biến thật, kiểm cả mưa/bụi/kính và dây mảnh, cột.
 
 Khử méo về t\_e dùng **cùng chuỗi IMU nhân quả với T1** (không lọc zero-phase: lọc sau lấy mẫu không chữa được gập phổ và còn xoá rung thật của đầu LiDAR). T\_I^O(t) nội suy tuyến tính p và Exp/Log cho R:
 
@@ -173,7 +173,7 @@ q_j=\big(T_I^O(t_e)\big)^{-1}\,T_I^O(t_j)\,T_L^I\,p_j^L,\qquad \|e_j\|\le\big(\|
 
 **Tư thế tại t\_e (ADR-0005).** T1 chờ mẫu IMU đầu tiên có t ≥ t\_e rồi nội suy (tách khoảng như M3), không ngoại suy. Quá 3 dt\_IMU (15 ms) sau t\_e chưa có mẫu đó thì bỏ scan và tính vào tỉ lệ NACK (M13).
 
-### M5. Nhiễu điểm và mặt nạ thân
+### M5. Nhiễu điểm và lọc thân máy
 
 Phương sai điểm theo pháp tuyến n\_j (khung {O}) của mặt phẳng khớp; hướng tia đưa về {O} bằng **cùng tư thế nội suy tại t\_j** như khi khử méo (M4), không dùng tư thế cuối scan R̂ (quay 0.5 rad trong scan thì c\_j sai từ cos 0.5 thành 1, điểm ở 100 m bị đánh trọng số quá ~40 lần; kiểm số: `ci/scripts/tests/test_spec_numeric_gnss_ev.py`):
 
@@ -183,19 +183,13 @@ c_j=n_j^\top R_I^O(t_j)\,R_L^I\,u_j,\qquad \sigma_j^2=\sigma_{range}^2c_j^2+r_j^
 
 σ\_plane là độ dày mặt phẳng bản đồ (từ λ₁ của PCA, M6); θ\_vib đo từ phổ rung.
 
-**Mặt nạ thân — lưới góc 2D (φ, θ)** trong {L}. Hiệu chuẩn trên N\_w cửa sổ, mỗi cửa sổ dài W\_c (≥ thời gian phủ FOV của kiểu quét không lặp). Với ô a: h(a) là tỉ lệ cửa sổ có ít nhất một điểm ở r ≤ r\_lim; r\_b(a) là tầm lớn nhất của các điểm đó.
+**Lọc thân máy — hình cầu quanh tâm khung (ADR-0007).** `c_body` là tâm khung trong {L}, `r_body` là bán kính tới điểm xa nhất của khung, tính cả đầu cánh quạt, cộng lề cho cánh uốn, sai số lắp và nhiễu tầm:
 
 ```latex
-\mathcal C=\{a:\ h(a)\ge h_{\min}\},\qquad \mathcal B=\mathcal N_1(\mathcal C)\setminus\mathcal C,\qquad \mathrm{masked}(p)\Leftrightarrow a(p)\in\mathcal C\ \vee\ \big(a(p)\in\mathcal B\wedge r\le \bar r_b(a)+\Delta r_{veil}\big)
+\mathrm{body}(p)\Leftrightarrow\|p^L-c_{body}\|\le r_{body}
 ```
 
-Ô lõi 𝒞 che toàn dải tầm (chặn cả điểm lẫn phía sau thanh chắn); ô viền ℬ chỉ che tới r̄\_b + Δr\_veil, với r̄\_b là r\_b lớn nhất của các ô lõi kề. Lần hiệu chuẩn hợp lệ khi:
-
-```latex
-H_{stand}>r_{lim}\ \ (\text{mặt đất luôn ngoài } r_{lim}\ \text{với mọi hướng}),\qquad \max|\text{roll}|\ge\theta_{exc}\wedge\max|\text{pitch}|\ge\theta_{exc}\wedge \text{yaw quét đủ }360^\circ\ \ (\text{kiểm bằng IMU})
-```
-
-Cấm cầm tay. Không đạt ⇒ công cụ từ chối, báo lý do.
+Cả hai là kích thước vật lý của một khung máy, nằm trong `extrinsics.yaml`, không có mặc định. Thiếu, không hữu hạn hoặc `r_body` ngoài `(r_min, r_max)` thì không arm. Cái mất: mọi vật thật bên trong hình cầu. Điểm nhiễu rơi ngoài hình cầu do 𝒢 (M4) chặn; M6 chỉ loại phần dư, không chặn điểm vào bản đồ lúc BOOTSTRAP hoặc ở vùng mới.
 
 ### M6. Đo LiDAR: điểm – mặt phẳng và vòng lặp IEKF ở T2
 
@@ -573,7 +567,6 @@ Chỉ duyệt khi giá trị suy ra được từ toán, datasheet hoặc ngân 
 | λ\_ref; ρ khoá | 3600 m⁻²; ρ ≥ 1 | Ngân sách 0.05 m ở 3σ cho một quét | DUYỆT |
 | k\_H | 1.345 | Hiệu suất 95 % khi nhiễu Gauss | DUYỆT |
 | Kiểm đơn vị gia tốc | ‖a‖ ∈ \[γ − 1, γ + 1\] m/s² khi đứng yên | Chịu bias xuất xưởng MEMS; vẫn bắt được nhân 9.81 hai lần | DUYỆT |
-| H\_stand | > r\_lim = 1.5 m | Mặt đất luôn ngoài r\_lim với mọi hướng | DUYỆT |
 | T20 | σ\_v/σ\_ψ (công thức); 3 m/s | σ\_ψ ≈ σ\_v/‖v\_h‖ | Công thức DUYỆT; số TREO (σ\_v máy thu, mục tiêu 1°) |
 | N\_blind | 25 (khoảng 20–25) | Chủ dự án chốt khoảng; giữ S04/ENV-A | TREO |
 | s\_max | 4 | — | TREO: phân phối s trên dataset |
@@ -592,7 +585,7 @@ Chỉ duyệt khi giá trị suy ra được từ toán, datasheet hoặc ngân 
 | T\_exit; τ\_LI,max | 5 s; 1 ms | — | TREO |
 | T06; η\_nack; T\_h | 40 ms; 10 %; 1 s | Kế thừa rev 7.1 | TREO |
 | T21; k\_sat; L7 đứng yên | 3 m; 0.95; 0.02 rad/s, 2 s | Kế thừa | TREO |
-| Mặt nạ: ô góc, W\_c, h\_min, r\_lim, Δr\_veil, θ\_exc; IoU | —, \~1 s, 0.9, 1.5 m, —, —; 0.95 | — | TREO: kích thước vòng bảo vệ |
+| Lọc thân máy: `c_body`, `r_body` (`extrinsics.yaml`, ADR-0007) | đo trên từng khung | — | Không phải tham số M15; không có mặc định |
 | Biên z vùng bản đồ | bất đối xứng theo FOV (− 7° … + 52°) | Kiểm datasheet Mid-360S | TREO: cách lắp LiDAR |
 | c\_H (nhất quán Huber) | 0.8214 | E\[w z²\] = P(\|Z\| ≤ k\_H) khi nhiễu Gauss | DUYỆT |
 | s\_good | 2.0 | Dung sai mô hình σ | TREO: phân phối s trên dataset |
@@ -629,9 +622,9 @@ Chỉ duyệt khi giá trị suy ra được từ toán, datasheet hoặc ngân 
 
 Trường bắt buộc của Tầng 1:
 
-- **Boot Header (đầu mỗi file):** commit git + cờ dirty, cờ biên dịch và kiến trúc CPU, `airframe_id`, `lidar_serial`, SHA256 của `body_mask.yaml`, `extrinsics.yaml` và cấu hình M15, bản đọc lại `px4_config` từ FC, gốc (φ₀, h₀, γ).
+- **Boot Header (đầu mỗi file):** commit git + cờ dirty, cờ biên dịch và kiến trúc CPU, `airframe_id`, `lidar_serial`, `c_body`, `r_body`, SHA256 của `extrinsics.yaml` và cấu hình M15, bản đọc lại `px4_config` từ FC, gốc (φ₀, h₀, γ).
 - **T1 (50 Hz, đồng nhịp EV):** t\_orin, t\_px4, θ̂, o\_ptp; x̂; F(c, q) và ε; đường chéo P (21) + σ\_rel; Σ\_p, Σ\_v, σ\_ψ gửi PX4; o\_k, ô\_k; `t1_step_us`, `oosm_replay_us`, độ sâu SPSC, `log_drop_count`, health bitmask.
-- **T2 (10 Hz):** scan\_id, t\_start, t\_end, `t_t2_proc_ms`, `t_ack_wait_ms`; N\_raw, N\_masked, N\_r\_lim\_leak, N\_v, N\_in; Q₁–Q₆, s, ρ\_k, α\_k, i\*, ‖Δ\_IEKF‖, ‖Δ\_stale‖, NIS, ACK/NACK + lý do, c\_k, s\_k, chế độ L6, n\_ins, % bể tĩnh L5.
+- **T2 (10 Hz):** scan\_id, t\_start, t\_end, `t_t2_proc_ms`, `t_ack_wait_ms`; N\_raw, N\_masked, N\_v, N\_in; Q₁–Q₆, s, ρ\_k, α\_k, i\*, ‖Δ\_IEKF‖, ‖Δ\_stale‖, NIS, ACK/NACK + lý do, c\_k, s\_k, chế độ L6, n\_ins, % bể tĩnh L5.
 - **Innovation cảm biến phụ (theo sự kiện đo):** t\_m, t\_rx, source\_id, ν, NIS, bitmask cổng (G₁–G₃, χ², M\_ok, V\_rng, V\_of), ACCEPT/REJECT + mã lý do.
 - **Sự kiện rời rạc:** mọi chuyển trạng thái (L6, s\_k, TSD, cô lập/phục hồi nguồn), mọi sự kiện khung (khoá ENU, re-entry, xoá bản đồ, landed, reset z\_t), đứt UDP, bỏ scan.
 
@@ -647,7 +640,7 @@ Gói sự cố không bị vòng quay chuyến thường xoá.
 
 **Giám sát trực tuyến**
 
-- Trong Orin: `/odom/health_summary` 1–2 Hz: L6, s\_k, health bitmask, p99 T2, o\_ptp, θ̂, N\_r\_lim\_leak, % bể L5, % định mức 10 GB, `log_drop_count`, số gói sự cố.
+- Trong Orin: `/odom/health_summary` 1–2 Hz: L6, s\_k, health bitmask, p99 T2, o\_ptp, θ̂, % bể L5, % định mức 10 GB, `log_drop_count`, số gói sự cố.
 - Xuống GCS: gói 1 Hz (health bitmask, L6, s\_k, `log_drop_count`, cờ sự cố). **Đường đi chưa chốt (TREO):** bản tin này không tự có trên liên kết radio; phương án cần kiểm là MAVLink từ Orin qua FC (forwarding) và băng thông radio. File MCAP tải qua Wi-Fi/Ethernet sau khi hạ cánh.
 
 **Hậu kiểm (`odom_tools/log_analyzer`):** báo cáo 1 trang sau chuyến; nạp gói Tầng 2 vào L1 lockstep. Phạm vi (ADR-0001): Tầng 1 ghi đủ `LidarInfoPacket` (Λ, η, T_lin, scan_id, s, Q₁–Q₅; ~3.4 KB/s) nên **T1** phát lại được từ checkpoint 5 s. Checkpoint đủ để T1 tái hiện bit-for-bit gồm (x̂, P 27×27, F, L6, s\_k), **cả vòng OOSM** ((x̂, P) mỗi bước IMU và mọi phép đo trong T\_rep, 0.74 MB, M15) và prior T̄, P₆ của mọi scan\_id đang chờ ACK (M8): thiếu chúng thì phép đo trễ qua mốc checkpoint và quyết định STALE bị xử lý khác. Vòng RAM Tầng 2 giữ ~7 checkpoint (~5 MB); thời gian chụp trong T1 đo ở WP-M0-07; **T2** chỉ phát lại bit-for-bit từ đầu chuyến hoặc khi có ảnh chụp bản đồ (dung lượng đo ở WP-M0-05). Tái hiện **bit-for-bit chỉ khi cùng binary (commit + cờ biên dịch trong Boot Header) và cùng kiến trúc** (aarch64 Orin); khác kiến trúc (FMA, vector hoá khác) thì so theo dung sai ‖Δx‖ ≤ ε\_replay (TREO).
@@ -666,8 +659,7 @@ Mỗi giao diện có một kiểu dữ liệu, một chủ, đơn vị và khun
 | T1 → T2: `LidarPosteriorAck` | SPSC queue | scan\_id, hậu nghiệm tại t\_end, ACK / NACK + lý do (STALE, CHI2, LIDAR\_ISOLATED, MAP\_CLEARED) | 10 Hz | {O} | Mỗi scan\_id đúng 1 Ack |
 | core → PX4: EV | `px4_msgs/VehicleOdometry` | pose\_frame NED, vị trí, quaternion, vận tốc, phương sai, reset\_counter, `timestamp_sample` | 50 Hz; gián đoạn bằng thời gian đứt liên kết (S14b, E28) | F (NED), SI | Tham số EKF2 (EV\_CTRL, HGT\_REF, GPS\_CTRL, MAG\_TYPE…) theo hồ sơ kế hoạch rev 7.5; Σ có sàn (M10) |
 | core → planner | `map_frame_changed`, `lio_quality`, `lio_outage_sigma`, `global_sigma`, `enu_state` | Theo SPEC §11 + §chất lượng | 1–10 Hz | F | seq tăng dần |
-| Công cụ → core: mặt nạ thân | `body_mask.yaml` | version, airframe\_id, lidar\_serial, ngày, lưới góc (bước φ, θ), ô lõi, ô viền kèm r̄\_b, nguồn (sitl / real), báo cáo xác thực | Mỗi lần lắp ráp | Khung LiDAR | Không khớp serial / airframe thì từ chối nạp, báo health |
-| Công cụ → core: ngoại vi | `extrinsics.yaml` | T\_B^I, T\_L^I (nhà sản xuất), T\_S^I cho OF/ToF, Π\_of, b\_S, ℓ\_g, ℓ\_of, ngoại tham IMU FC, độ lệch thời gian | Mỗi lần lắp ráp | SI | Như trên |
+| Công cụ → core: ngoại vi | `extrinsics.yaml` | T\_B^I, T\_L^I (nhà sản xuất), T\_S^I cho OF/ToF, Π\_of, b\_S, ℓ\_g, ℓ\_of, `c_body`, `r_body`, ngoại tham IMU FC, độ lệch thời gian | Mỗi lần lắp ráp | SI | Như trên |
 
 **Đồng bộ thời gian:** Orin là PTP master cho LiDAR (≤ 0.1 ms); Orin ↔ FC qua timesync uXRCE (≤ 5 ms, giám sát trong bay). Mọi kiểu dữ liệu mang thời điểm lấy mẫu, không phải thời điểm nhận.
 
@@ -686,29 +678,6 @@ Mỗi giao diện có một kiểu dữ liệu, một chủ, đơn vị và khun
 | T\_log → đĩa | MCAP | Boot Header bắt buộc + 3 tầng | Thiếu Boot Header ⇒ log\_analyzer từ chối |
 | core → GCS | Gói health 1 Hz | health bitmask, L6, s\_k, log\_drop\_count, cờ sự cố | Đường đi TREO (M16) |
 
-## Công cụ hiệu chỉnh mặt nạ thân
-
-Hình dạng vòng bảo vệ chưa biết, nên mặt nạ được đo trên chính thiết bị. Nguyên lý: điểm từ thân máy **đứng yên trong khung LiDAR** khi môi trường xung quanh chuyển động tương đối.
-
-**Quy trình `odom_tools body_mask_calib`:**
-
-1. Đặt máy trên giá đỡ cao H\_stand > r\_lim, cấm cầm tay, cánh quạt tháo. Chuyển động roll/pitch đạt θ\_exc và yaw đủ 360°, kiểm bằng IMU; thiếu thì công cụ từ chối (M5).
-2. Thu N\_w cửa sổ dài W\_c ở nơi có vật thể ở nhiều khoảng cách.
-3. Tính h(a), r\_b(a) trên lưới góc 2D; lập ô lõi 𝒞 và ô viền ℬ theo M5.
-4. Xuất `body_mask.yaml` kèm báo cáo (số ô, % FOV bị che, hình chiếu) để người duyệt; đối chiếu % FOV với CAD (D-f).
-5. Kiểm lại trong bay: đếm điểm sót r ≤ r\_lim sau mặt nạ, có trong `lio_quality`.
-
-**Chứng minh công cụ đúng:**
-
-| Bước | Cách | Đạt khi |
-| --- | --- | --- |
-| SITL, hình dạng biết trước | Gắn vòng bảo vệ có hình học biết trước vào model gz, chạy công cụ, so mặt nạ với hình thật | IoU và tỉ lệ bỏ nhầm điểm môi trường theo M15 |
-| SITL, ca âm | Chạy khi không có vòng bảo vệ | Mặt nạ rỗng |
-| SITL, ca khó | Máy đứng yên cạnh tường (môi trường cũng "đứng yên") | Công cụ từ chối, báo "thiếu chuyển động" thay vì che nhầm tường |
-| Máy thật | Chạy 2 lần ở 2 nơi khác nhau | Hai mặt nạ khớp và điểm sót trong bay theo M15 (TREO) |
-
-**Cần làm lại khi:** thay vòng bảo vệ, tháo lắp LiDAR, hoặc số điểm sót trong bay vượt ngưỡng (health báo).
-
 ## Lỗi thấy trước và cách chặn
 
 Mỗi lỗi dưới đây đã gặp ở dự án trước, trong E1–E28, hoặc là lỗi điển hình của LIO. Cách chặn ưu tiên bằng cấu trúc (không thể viết sai), sau đó mới đến test.
@@ -719,7 +688,7 @@ Mỗi lỗi dưới đây đã gặp ở dự án trước, trong E1–E28, ho�
 | F2 | Sai đơn vị: gia tốc IMU Livox theo g, góc gói theo 0.01°, thời gian theo 0.1 µs | Khử méo và lan truyền sai gấp 9.81 / 1000 lần | Chuyển đơn vị chỉ ở adapter; assert khoảng giá trị | ‖a‖ ∈ \[γ − 1, γ + 1\] m/s² khi đứng yên (M15) |
 | F3 | Bù trễ hai lần (`EKF2_EV_DELAY` + timestamp\_sample) | 0.3 m @ 10 m/s, 0.6 m @ 20 m/s | Quy tắc: timestamp\_sample đúng thì EV\_DELAY = 0; kiểm param lúc khởi động | Bay 10 m/s, đo lệch EKF2 − EV theo hướng bay |
 | F4 | Chèn bản đồ bằng tư thế chưa được T1 xác nhận | Bản đồ lệch vĩnh viễn | Chỉ chèn sau Ack; NACK thì bỏ | Unit test: NACK ⇒ bản đồ không đổi |
-| F5 | Điểm thân máy lọt vào bản đồ | Planner thấy vật cản ảo dính theo xe; khớp sai | Mặt nạ thân bắt buộc; thiếu hoặc sai serial thì health ≠ OK, không arm | Đếm điểm sót r ≤ r\_lim (M5) |
+| F5 | Điểm thân máy lọt vào bản đồ | Planner thấy vật cản ảo dính theo xe; khớp sai | Lọc thân máy bắt buộc (thiếu `c_body`/`r_body` thì không arm) và tag 𝒢 cho điểm nhiễu ngoài hình cầu (ADR-0007) | Test đơn vị và ca SITL bán kính thiếu; bản ghi khi cánh quay (ASM-07) |
 | F6 | Trôi im lặng theo hướng suy biến | Xé bản đồ, va chạm | α theo hướng riêng; σ hướng yếu tăng thật | NEES trục yếu trong biên (S-DEGEN) |
 | F7 | Re-entry làm EV nhảy | PX4 từ chối EV rồi tự reset (E28) | Δ hấp thụ vào F; không đường nào khác ghi vào EV | Bước EV giữa hai mẫu < 3σ |
 | F8 | Đua dữ liệu T1/T2 | Lỗi ngẫu nhiên, khó tái hiện | Mỗi dữ liệu một luồng ghi; chỉ trao qua SPSC queue | ThreadSanitizer trong CI |
@@ -742,8 +711,8 @@ uav-odometry/
                  chỉ nhận PTP, theo dõi đứt UDP, health; node phát PointCloud2 + Imu; không include odom_*
   odom_core/     C++17, không ROS: trạng thái + ESIKF (T1), lidar/ (L1–L7), nguồn, phân xử, quản lý khung, health
     include/ src/ test/          gtest; mỗi module có test đơn vị
-  odom_ros/      node rclcpp mỏng: nhận PointCloud2/Imu của livox_driver + px4_msgs, xuất EV, arming check, nạp param / mặt nạ
-  odom_tools/    body_mask_calib, extrinsic_check, timesync_check, log_analyzer
+  odom_ros/      node rclcpp mỏng: nhận PointCloud2/Imu của livox_driver + px4_msgs, xuất EV, arming check, nạp param / ngoại tham
+  odom_tools/    extrinsic_check, timesync_check, log_analyzer
   odom_sim/      thế giới gz (môi trường ENV-A…H), model Mid-360S + vòng bảo vệ, bộ tiêm lỗi, ghi ground truth, bộ chấm, chạy kịch bản
   px4_config/    1.18/params.yaml + script đọc lại và so param trên FC
   datasets/      chỉ manifest + hash + script tải (không để bag trong git)
@@ -763,7 +732,7 @@ uav-odometry/
 - `main` được bảo vệ: không push thẳng; chỉ merge qua PR đã qua kiểm tra CI.
 - Nhánh tính năng ngắn (≤ 3 ngày), squash merge, xoá nhánh sau khi merge.
 - Tag theo mốc (`m0`, `m1`, …). Mỗi quyết định kiến trúc là một ADR trong `docs/adr/`.
-- Không commit bag, log lớn, mặt nạ của máy cụ thể; những thứ đó có manifest và hash.
+- Không commit bag, log lớn, hiệu chỉnh của máy cụ thể; những thứ đó có manifest và hash.
 - Tài liệu quá trình xoá sau mỗi mốc, chỉ giữ kiến trúc và ICD cuối.
 
 **Các mức CI:**
@@ -797,7 +766,7 @@ Một công cụ test chỉ được dùng để kết luận khi đã có bằn
 | Khử méo của mô phỏng | LiDAR mô phỏng có thời gian theo điểm | Ghép quét con có offset\_time; bay ngang qua tường ở 10 m/s khi tắt khử méo | Tường bị méo đúng lượng v·Δt |
 | Bộ tiêm lỗi | Lỗi được tiêm đúng độ lớn và thời điểm | Ghi cả đầu vào và đầu ra của bộ tiêm; kiểm độc lập | Sai ≤ 1 % độ lớn, ≤ 1 chu kỳ thời gian |
 | Harness chạy kịch bản | Không nhiễm chéo, cấu hình đúng | Kiểm trước khi chạy: khoá một tiến trình, không còn PX4 cũ, in phiên bản PX4 + commit, đọc lại toàn bộ param, ghi seed; heartbeat của mọi luồng | Mọi kiểm tra qua thì mới chạy; luồng chết thì kết quả bị đánh dấu vô hiệu |
-| Mỗi tiêu chí đạt | Test bắt được lỗi thật | **Ca phải trượt:** chạy cùng kịch bản với lỗi cố ý (ví dụ HGT\_REF=EV để lộ lỗi z, tắt mặt nạ thân, bù trễ hai lần) | Tiêu chí báo TRƯỢT; nếu báo ĐẠT thì chính test sai |
+| Mỗi tiêu chí đạt | Test bắt được lỗi thật | **Ca phải trượt:** chạy cùng kịch bản với lỗi cố ý (ví dụ HGT\_REF=EV để lộ lỗi z, đặt `r_body` thiếu so với khung, bù trễ hai lần) | Tiêu chí báo TRƯỢT; nếu báo ĐẠT thì chính test sai |
 | Tính tái lập | Kết quả không phụ thuộc may rủi | Luật không lỗi: n = ⌈ln β / ln(1 − p)⌉ (p = 10 %, β = 0.1 ⇒ 22) trên core-sim lockstep; SITL gz 5–10 seed để đối chiếu | 0 lỗi trên n lần; 5 seed chỉ cho max, không ước được p95 |
 | Dữ liệu bay đánh giá | RTK làm ground truth, sai số biết | Ghi RTK (chỉ làm GT, không vào bộ lọc); kiểm sai số RTK bằng điểm đứng yên ≥ 5 phút; đối chiếu thêm sai khép vòng và độ nhất quán bản đồ. | Mỗi chỉ số ghi kèm sai số của chính phương pháp đo |
 
@@ -885,7 +854,7 @@ Code được mở theo hai bậc. Bậc 1 chỉ gồm công cụ test và hạ 
 - [ ] Ghi ground truth đúng khung và thời gian
 - [ ] Thống kê cảm biến mô phỏng khớp cấu hình; LiDAR mô phỏng có thời gian theo điểm
 - [ ] Bộ tiêm lỗi và harness qua kiểm tra (khoá tiến trình, đọc lại param, heartbeat luồng)
-- [ ] Công cụ mặt nạ thân qua ca SITL có hình dạng biết trước (IoU ≥ 0.95)
+- [ ] Lọc thân máy: test đơn vị (trong hình cầu bị bỏ, ngoài được giữ, giá trị thiếu hoặc sai bị từ chối) và ca SITL có hình học khung, trong đó bán kính cố ý thiếu phải TRƯỢT (ADR-0007)
 - [ ] Thế giới ENV-A…H dựng xong trong gz
 
 **Thứ tự kiểm bắt buộc:** SITL gz → dataset → bay thật. Không bước nào được bỏ qua; dataset chỉ bắt đầu khi SITL đạt, bay thật chỉ khi cả hai đạt.
@@ -919,6 +888,6 @@ S11 (gió) chạy ở HIL và bay thật sau Bậc 3.
 | D-c | Nguồn IMU (D5) | IMU Mid-360S; dự phòng theo thứ tự: giảm chấn cụm LiDAR → IMU ngoài đồng bộ phần cứng → IMU FC kèm trạng thái t\_d | IMU FC: lệch 5 ms ở 5 rad/s, 40 m ⇒ sai khử méo \~1 m; giảm chấn: thêm khối lượng, sửa CAD, ảnh hưởng ổn định ngoại tham |
 | D-d | Dạng sai số bộ lọc (D2) | ESIKF; NEES không đạt thì thử FEJ hoặc chỉnh Q trước, Right-InEKF sau cùng | — |
 | D-e | Ground truth khi bay đánh giá | Một máy thu RTK: luồng tới FC là nghiệm thường, tắt hoàn toàn RTCM và kiểm băng thông; log dữ liệu thô → PPK với trạm base làm GT; chỉ dùng đoạn Fix, đoạn Float/Single thay bằng sai khép vòng và nhất quán bản đồ. Bay thường không RTK | Đưa RTK vào bộ lọc khi đánh giá: kết quả không còn đại diện cho bay thường |
-| D-f | Thời điểm có vòng bảo vệ thật | Chốt cơ khí (vị trí LiDAR + vòng bảo vệ) trước M2; CAD tính % FOV bị vòng bảo vệ và cánh quạt che (kể cả cánh uốn khi nâng tải) | Trễ thì M2 chỉ có bằng chứng SITL |
+| D-f | Thời điểm có vòng bảo vệ thật | Chốt cơ khí (vị trí LiDAR + vòng bảo vệ) trước M2; đo `c_body`, `r_body` trên khung thật, kể cả cánh uốn khi nâng tải (ADR-0007) | Trễ thì M2 chỉ có bằng chứng SITL |
 
 **Nguồn:** `SPEC_odometry_rev7.4_SA_20261203.md`, `ARCH_target_odometry_v1_20261201.md`, `ANALYSIS_lio_technique_and_lidar_gap_continuity_20261201.md`, `ASSESS_lio_core_status_and_program_20261205.md`, `REVIEW_test_matrix_realism_20261205.md`, [thông số Mid-360S](https://www.livoxtech.com/mid-360s/specs).
