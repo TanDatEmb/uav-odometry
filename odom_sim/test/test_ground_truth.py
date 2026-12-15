@@ -76,6 +76,11 @@ class GroundTruthTest(unittest.TestCase):
         self.assertGreater(worst['start_of_step'], 1e-6)
         self.assertGreater(worst['trapezoid'], 1e-6)
 
+    def test_must_fail_stale_pose_is_reported(self):
+        t, yaw, rate = turning()
+        yaw[250] = yaw[249]  # the pose publisher repeats one step in the middle of a run
+        self.assertGreater(step_convention_errors(t, yaw, rate)['end_of_step'], 1e-6)
+
 
 def turning(steps=1000, dt_ns=4_000_000):
     """A yaw rate that rises and falls, stepped the way Gazebo steps it (rate first, then angle)."""

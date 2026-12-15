@@ -26,7 +26,7 @@ REPO = pathlib.Path(__file__).resolve().parents[2]
 PX4_WORLD = REPO / 'third_party/PX4-Autopilot/Tools/simulation/gz/worlds/default.sdf'
 GATE_STEP_S = 0.001  # 1 ms: half a step, 0.5 ms, is under the 1 ms limit
 STEP_WORLD = REPO / 'odom_sim/worlds/imu_step.sdf'
-WARMUP_STEPS, STEP_TORQUE_RADPS2 = 5, 0.5  # torque 0.5, unit inertia (imu_step.sdf)
+GAZEBO_START_STEPS, STEP_TORQUE_RADPS2 = 2, 0.5  # torque 0.5, unit inertia (imu_step.sdf)
 BUILD = REPO / 'third_party/PX4-Autopilot/build/px4_sitl_default'
 CONFIG = REPO / 'px4_config/1.18'
 MODEL = 'x500_0'
@@ -308,9 +308,10 @@ def step_run(out: pathlib.Path) -> dict:
     time.sleep(1.0)  # let the last messages arrive
     step_s = world_step_s(STEP_WORLD.read_text())
     step_ns = round(step_s * 1.0e9)
-    # In 2 of 12 runs the first pose (stamped 2 ms) held the yaw of 1 ms; cause not confirmed, so
-    # the first WARMUP_STEPS are not compared.
-    times = sorted(set(yaw) & set(rate))[WARMUP_STEPS:]
+    # Raw messages (3 of 16 runs): Gazebo's pose publisher sent the same yaw at iterations 1 and 2;
+    # from iteration 3 on, pose and rate match every step. Stamps up to the first
+    # GAZEBO_START_STEPS iterations are left out; a stale pose later in the run still fails.
+    times = [t for t in sorted(set(yaw) & set(rate)) if t > GAZEBO_START_STEPS * step_ns]
     if len(times) < 100 or times[-1] - times[0] != step_ns * (len(times) - 1):
         return {'steps': len(times), 'step_s': step_s, 'passed': False}
     worst = step_convention_errors(times, [yaw[t] for t in times], [rate[t] for t in times])
