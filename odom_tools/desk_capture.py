@@ -37,6 +37,31 @@ def recorder_lost(log: str) -> int:
     return sum(int(n) for n in re.findall(r'messages lost on the transport layer: (\d+)', log, re.I))
 
 
+DIAG_ERROR = 2  # diagnostic_msgs/DiagnosticStatus.ERROR
+
+
+def health_entry(message) -> dict:
+    """One /livox/health message as a flat dict, keeping the driver's own level and reason."""
+    entry: dict = {}
+    for status in message.status:
+        level = status.level[0] if isinstance(status.level, bytes) else int(status.level)
+        entry.update({kv.key: kv.value for kv in status.values})
+        entry.update(level=level, message=status.message)
+    return entry
+
+
+def stop_recorder(proc: subprocess.Popen, timeout_s: float = 60.0) -> None:
+    """SIGINT lets the bag close cleanly; a recorder that will not stop is killed and reported."""
+    if proc.poll() is None:
+        os.killpg(proc.pid, signal.SIGINT)
+    try:
+        proc.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        os.killpg(proc.pid, signal.SIGKILL)
+        proc.wait()
+        raise RuntimeError('recorder did not stop and was killed; the bag may be incomplete')
+
+
 def timing(t_ns: np.ndarray) -> dict:
     """Rate, jitter and lost periods of one stream, from its own stamps."""
     dt = np.diff(np.asarray(t_ns, dtype=np.int64))
@@ -96,6 +121,11 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
         fails.append('PTP never locked (or fewer than two locked health messages)')
     else:
         after = health[locked[0]:]
+        errors = sorted({h.get('message', '?') for h in after if h.get('level') == DIAG_ERROR})
+        if errors:
+            fails.append(f'driver reported ERROR: {", ".join(errors)}')
+        if after[-1].get('config_ready') == 'false':
+            fails.append('driver never finished configuring the sensor')
         if any(h.get('ptp_locked') != 'true' for h in after):
             fails.append('PTP lock lost during the recording')
         absent = [k for k in FAULT_COUNTERS if k not in after[0] or k not in after[-1]]
@@ -172,7 +202,7 @@ def read_bag(path: pathlib.Path) -> tuple[dict, list[dict], list[dict] | None]:
         topic, raw, recv_ns = reader.read_next()
         msg = deserialize_message(raw, types[topic])
         if topic == '/livox/health':
-            health.append({kv.key: kv.value for s in msg.status for kv in s.values})
+            health.append(health_entry(msg))
             continue
         t_ns = msg.header.stamp.sec * 1_000_000_000 + msg.header.stamp.nanosec
         if topic == '/livox/imu':
@@ -209,9 +239,7 @@ def record(out: pathlib.Path, seconds: float, points: bool) -> pathlib.Path:
             meta = {'end_ns': time.time_ns(), 'points': points}
             (out / 'record.json').write_text(json.dumps(meta))
         finally:
-            if proc.poll() is None:
-                os.killpg(proc.pid, signal.SIGINT)  # lets the bag close cleanly
-            proc.wait(timeout=60)
+            stop_recorder(proc)
     return bag
 
 

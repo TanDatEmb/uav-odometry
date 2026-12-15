@@ -1,11 +1,16 @@
 """Golden and must-fail tests for the desk-capture checks, on synthetic data (WP-M0-14)."""
 import pathlib
 import struct
+import subprocess
+import sys
+import time
+import types
 import unittest
 
 import numpy as np
 
-from odom_tools.desk_capture import FAULT_COUNTERS, REPO, check, cloud_summary, record, recorder_lost
+from odom_tools.desk_capture import (
+    FAULT_COUNTERS, REPO, check, cloud_summary, health_entry, record, recorder_lost, stop_recorder)
 
 N = 400
 
@@ -50,6 +55,8 @@ class DeskCaptureTest(unittest.TestCase):
             ('counter missing', (imu(), [{'ptp_locked': 'true'}] * 2, None), 'health lacks'),
             ('clouds stop half way', (imu(), health(), clouds(8)), 'at the end'),
             ('clouds start late', (imu(), health(), clouds()[10:]), 'at the start'),
+            ('driver ERROR', (imu(), health(level=2, message='config_failed'), None), 'config_failed'),
+            ('never configured', (imu(), health(config_ready='false'), None), 'finished configuring'),
             ('never locked', (imu(), [{'ptp_locked': 'false'}], None), 'PTP never locked'),
             ('lock lost', (imu(), health() + [{**health()[-1], 'ptp_locked': 'false'}], None), 'PTP lock lost'),
             ('accel still in g', (imu(accel_z=1.0), health(), None), 'accel norm at rest'),
@@ -83,6 +90,20 @@ class DeskCaptureTest(unittest.TestCase):
             for x, t in ((1.0, 0), (float('nan'), 50_000_000)))
         got = cloud_summary(7, 2, 32, data)
         self.assertEqual((got['points'], got['non_finite'], got['max_offset_ms']), (2, 1, 50.0))
+
+    def test_health_entry_keeps_level_and_reason(self):
+        status = types.SimpleNamespace(
+            level=b'\x02', message='sdk_error', values=[types.SimpleNamespace(key='k', value='v')])
+        got = health_entry(types.SimpleNamespace(status=[status]))
+        self.assertEqual(got, {'k': 'v', 'level': 2, 'message': 'sdk_error'})
+
+    def test_must_fail_recorder_that_ignores_sigint_is_killed(self):
+        code = 'import signal, time; signal.signal(signal.SIGINT, signal.SIG_IGN); time.sleep(60)'
+        proc = subprocess.Popen([sys.executable, '-c', code], start_new_session=True)
+        time.sleep(0.5)
+        with self.assertRaises(RuntimeError):
+            stop_recorder(proc, timeout_s=0.5)
+        self.assertIsNotNone(proc.poll())
 
     def test_recorder_losses_are_counted(self):
         self.assertEqual(recorder_lost('Recording stopped'), 0)
