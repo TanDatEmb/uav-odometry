@@ -103,7 +103,8 @@ struct SdkBridge
       st = SetLivoxLidarPclDataType(h, kLivoxLidarSphericalCoordinateData, on_ack<0U>, n);
     }
     else if (idx == 1U) {
-      st = SetLivoxLidarWorkMode(h, kLivoxLidarNormal, on_ack<1U>, n);
+      st = SetLivoxLidarWorkMode(
+        h, static_cast<LivoxLidarWorkMode>(target_work_state(n->hold_idle_)), on_ack<1U>, n);
     }
     else if (idx == 2U) {
       st = EnableLivoxLidarImuData(h, on_ack<2U>, n);
@@ -234,6 +235,7 @@ LivoxDriverNode::LivoxDriverNode(const rclcpp::NodeOptions & opts)
   imu_frame_id_ = dp("imu_frame_id", std::string{"livox_imu"});
   scan_pattern_ = static_cast<int>(dp("scan_pattern", -1));
   dual_emit_ = static_cast<int>(dp("dual_emit", -1));
+  hold_idle_ = dp("hold_idle", false);
   const bool pat_bad =
     scan_pattern_ < -1 || scan_pattern_ > 0;  // vendor: only non-repetitive (0) is supported
   const bool dual_bad = dual_emit_ < -1 || dual_emit_ > 1;

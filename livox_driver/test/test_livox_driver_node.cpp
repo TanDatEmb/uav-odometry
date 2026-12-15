@@ -331,6 +331,8 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
   EXPECT_EQ(rx_hip_pts[0].header.frame_id, "mid360s_front_lidar");
   hip_node.reset();
 
+  EXPECT_EQ(target_work_state(false), 0x01U);  // flight default: sampling
+  EXPECT_EQ(target_work_state(true), 0x02U);   // bench: idle
   // Must-fail: invalid scan_pattern (9) and dual_emit (2) fail closed without starting SDK2.
   rclcpp::NodeOptions bad_pat_opts;
   bad_pat_opts.parameter_overrides({rclcpp::Parameter("scan_pattern", 1)});
