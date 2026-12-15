@@ -1,5 +1,6 @@
 #include "livox_driver/packet_decoder.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <cstring>
 namespace livox_driver
@@ -98,6 +99,59 @@ DecodedImuPacket decode_imu_packet(const std::uint8_t * data, std::size_t size)
   }
   out.values_finite = (norm3(out.gyro_flu_radps) >= 0.0) && (norm3(out.accel_flu_g) >= 0.0);
   return out;
+}
+bool parse_sensor_status(
+  const std::uint8_t * data, std::size_t max_bytes, std::uint16_t param_num, SensorStatus & out)
+{
+  if (data == nullptr || param_num == 0U) {
+    return false;
+  }
+  SensorStatus got = out;
+  std::size_t off = 0U;
+  for (std::uint16_t i = 0U; i < param_num; ++i) {
+    if (max_bytes < off || max_bytes - off < 4U) {
+      return false;
+    }
+    const auto key = rd<std::uint16_t>(data + off);
+    const auto len = static_cast<std::size_t>(rd<std::uint16_t>(data + off + 2U));
+    if (max_bytes - off - 4U < len) {
+      return false;
+    }
+    const std::uint8_t * v = data + off + 4U;
+    // A known key with the wrong length is a malformed answer, not an unknown key.
+    if (key == 0x8006U) {
+      if (len != 1U) {
+        return false;
+      }
+      got.work_state = v[0];
+    }
+    else if (key == 0x8007U) {
+      if (len != 4U) {
+        return false;
+      }
+      got.core_temp_centi = rd<std::int32_t>(v);
+    }
+    else if (key == 0x8011U) {
+      if (len != 32U) {
+        return false;
+      }
+      for (std::size_t k = 0U; k < 8U; ++k) {
+        got.hms[k] = rd<std::uint32_t>(v + (4U * k));
+      }
+    }
+    off += 4U + len;
+  }
+  got.seen = true;
+  out = got;
+  return true;
+}
+std::uint8_t worst_hms_level(const SensorStatus & s) noexcept
+{
+  std::uint8_t worst = 0U;
+  for (const auto code : s.hms) {
+    worst = std::max(worst, static_cast<std::uint8_t>(code & 0xFFU));
+  }
+  return worst;
 }
 bool check_stationary_accel_norm(const Vec3d & a, double gamma, double band) noexcept
 {

@@ -1,5 +1,6 @@
 // Composable ROS 2 Jazzy node for Livox Mid-360S (SDK2 68ae1e1d, PTP-only, SI units; L0, ICD).
 #pragma once
+#include <atomic>
 #include <diagnostic_msgs/msg/diagnostic_array.hpp>
 #include <mutex>
 #include <rclcpp/rclcpp.hpp>
@@ -22,7 +23,11 @@ struct DriverHealth
     scan_overflows{0U}, last_pt_steady_ns{0U}, last_imu_steady_ns{0U};
   bool ptp_locked{false}, unit_verified{false}, sdk_error{false}, config_ready{true},
     config_failed{false}, multi_device_fault{false};
+  SensorStatus sensor;
 };
+// SDK2 JSON config for one Mid-360S host NIC (same ports as config/mid360s_config.json).
+// Empty when `host_ip` is not a dotted IPv4 address.
+[[nodiscard]] std::string host_config_json(const std::string & host_ip);
 [[nodiscard]] Cloud2 build_pointcloud2_msg(const ScanBatch & batch, const std::string & frame_id);
 [[nodiscard]] ImuMsg build_imu_msg(const DecodedImuPacket & pkt, const std::string & frame_id);
 [[nodiscard]] DiagArr build_health_msg(
@@ -53,6 +58,7 @@ private:
   int scan_pattern_{-1}, dual_emit_{-1};
   std::uint8_t cmd_mask_{ConfigHandshake::kCoreMask};
   bool sdk_started_{false};
+  std::atomic<bool> idle_acked_{false}, shutting_down_{false};
   mutable std::mutex mtx_;
   DeviceRegistry registry_;
   ConfigHandshake handshake_;

@@ -13,7 +13,7 @@ ALWAYS = [
     ("scan_period_ms", "100.0", float, "Scan batch period in ms (0 < period <= 4294.0)."),
     ("gamma_mps2", "9.80665", float, "Local gravity magnitude in m/s^2."),
     ("verify_unit_on_startup", "true", bool, "Enforce startup accel unit check once."),
-    ("scan_pattern", "-1", int, "-1=sensor default, 0=non-rep, 1=rep, 2=low-fps."),
+    ("scan_pattern", "-1", int, "-1=sensor default, 0=non-repetitive (the only mode the vendor supports)."),
     ("dual_emit", "-1", int, "-1=sensor default, 0=single return, 1=dual return."),
 ]
 OPTIONAL = [

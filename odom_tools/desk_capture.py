@@ -94,6 +94,13 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
     fails: list[str] = []
     stale: list[str] = []  # judged with a TREO timeout: diagnostic only
     report: dict = {'imu': timing(imu['t_ns'], IMU_PERIOD_NS), 'failures': fails, 'diagnostic_failures': stale}
+    temps = []
+    for h in health:
+        try:
+            temps.append(float(h['core_temp_c']))
+        except (KeyError, ValueError):
+            pass  # an old driver, or the sensor has not answered yet ("unknown")
+    report['core_temp_c'] = {'max': max(temps), 'last': temps[-1], 'samples': len(temps)} if temps else None
     if report['imu']['count'] < 2:
         fails.append('no IMU messages')
     else:
