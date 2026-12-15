@@ -35,7 +35,8 @@ BootHeader valid_boot_header()
   h.cpu_arch = "x86_64";
   h.airframe_id = "quad_x_500";
   h.lidar_serial = "MID360S_001";
-  h.body_mask_sha256 = "abc123";
+  h.c_body_l_m = {0.0, 0.0, -0.05};
+  h.r_body_m = 0.45;
   h.extrinsics_sha256 = "def456";
   h.m15_config_sha256 = "ghi789";
   h.px4_config_sha256 = "jkl012";
@@ -117,6 +118,19 @@ TEST(M16McapWriter, RejectsInvalidBootHeaderAndArgs)
   BootHeader zero_gamma = valid_boot_header();
   zero_gamma.origin_gamma_mps2 = 0.0;
   EXPECT_EQ(writer.open(path, zero_gamma, &ch, 1U), ErrorCode::kBootHeaderInvalid);
+
+  BootHeader unset_ball = valid_boot_header();  // ADR-0007: r_body has no default
+  unset_ball.r_body_m = 0.0;
+  EXPECT_EQ(writer.open(path, unset_ball, &ch, 1U), ErrorCode::kBootHeaderInvalid);
+
+  BootHeader unset_centre = valid_boot_header();  // caller forgot c_body: NaN default fails
+  unset_centre.c_body_l_m = BootHeader{}.c_body_l_m;
+  EXPECT_EQ(writer.open(path, unset_centre, &ch, 1U), ErrorCode::kBootHeaderInvalid);
+  EXPECT_FALSE(BootHeader{}.is_valid());
+
+  BootHeader nan_centre = valid_boot_header();
+  nan_centre.c_body_l_m[1] = std::numeric_limits<double>::quiet_NaN();
+  EXPECT_EQ(writer.open(path, nan_centre, &ch, 1U), ErrorCode::kBootHeaderInvalid);
 
   EXPECT_EQ(writer.open("", valid_boot_header(), &ch, 1U), ErrorCode::kOutOfRange);
   EXPECT_EQ(writer.open(path, valid_boot_header(), nullptr, 1U), ErrorCode::kOutOfRange);

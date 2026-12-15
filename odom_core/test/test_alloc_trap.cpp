@@ -199,7 +199,8 @@ TEST(AllocTrap, FlightRecorderHotZeroAllocs)
   cfg.boot_header.cpu_arch = "x86_64";
   cfg.boot_header.airframe_id = "quad";
   cfg.boot_header.lidar_serial = "MID360S_1";
-  cfg.boot_header.body_mask_sha256 = "aa";
+  cfg.boot_header.c_body_l_m = {0.0, 0.0, -0.05};
+  cfg.boot_header.r_body_m = 0.45;
   cfg.boot_header.extrinsics_sha256 = "bb";
   cfg.boot_header.m15_config_sha256 = "cc";
   cfg.boot_header.px4_config_sha256 = "dd";

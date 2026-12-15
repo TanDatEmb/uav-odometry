@@ -22,7 +22,8 @@ inline BootHeader valid_hdr()
   h.cpu_arch = "x86_64";
   h.airframe_id = "quad_x_500";
   h.lidar_serial = "MID360S_001";
-  h.body_mask_sha256 = "abc123";
+  h.c_body_l_m = {0.0, 0.0, -0.05};
+  h.r_body_m = 0.45;
   h.extrinsics_sha256 = "def456";
   h.m15_config_sha256 = "ghi789";
   h.px4_config_sha256 = "jkl012";
