@@ -115,7 +115,7 @@ TEST(LivoxDriverNodeTest, HealthFlagsStaleAndDeviceFaults)
   EXPECT_EQ(level(wait, kT0).message, "configuring");
 }
 
-TEST(LivoxDriverNodeTest, HealthReportsTemperatureAndSensorFaults)
+TEST(LivoxDriverNodeTest, HealthTemperatureAndFaults)
 {
   DriverHealth h;
   h.ptp_locked = true;

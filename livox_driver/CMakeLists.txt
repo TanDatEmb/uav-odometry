@@ -21,7 +21,7 @@ target_include_directories(livox_driver_core PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<BUILD_INTERFACE:${LIVOX_GEN_INC}> $<INSTALL_INTERFACE:include>)
 target_compile_options(livox_driver_core PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Werror)
-add_library(livox_driver_component SHARED src/livox_driver_node.cpp)
+add_library(livox_driver_component SHARED src/livox_driver_node.cpp src/health_message.cpp)
 target_compile_options(livox_driver_component PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Werror)
 target_link_libraries(livox_driver_component PUBLIC livox_driver_core PRIVATE livox_lidar_sdk_static Threads::Threads)
 # Hide SDK2 spdlog 1.3.1 so ROS 2 Jazzy spdlog 1.12 never collides at rclcpp::init.
@@ -36,6 +36,8 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_packet_decoder test/test_packet_decoder.cpp)
   target_link_libraries(test_packet_decoder livox_driver_core)
+  ament_add_gtest(test_sensor_status test/test_sensor_status.cpp)
+  target_link_libraries(test_sensor_status livox_driver_core)
   ament_add_gtest(test_livox_driver_node test/test_livox_driver_node.cpp)
   target_link_libraries(test_livox_driver_node livox_driver_component)
 endif()
