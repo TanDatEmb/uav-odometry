@@ -217,6 +217,14 @@ assumptions:
     due_gate: M2
     impact_if_false: "Ghost obstacles that move with the vehicle enter the map; an angular mask has to be added"
     status: UNVERIFIED
+  - id: ASM-08
+    statement: "On the airframe, with its mounting and airflow, the Mid-360S core temperature stays below the point where the sensor reports a temperature code (HMS 0x0102, 0x0103, 0x0114 or worse) for the longest planned flight."
+    basis: "Vendor protocol: operating range -20 to 55 C, shell below 80 C, device stops on over-temperature (HMS 0x0115 fatal); no degC threshold for the codes found. Desk run 2026-12-15, fan off, sampling: core 51.06 to 60.41 C in 10 min (about 0.7 C per minute at the end), no temperature code; vendor state 2 for 280 s did not reverse the rise (docs/results/WP-M0-15.md). Airflow in flight, ambient and shell temperature not measured"
+    owner: lio_lead
+    method: "Start on the ground or tethered with the airframe in its worst planned ambient and after a ground soak; log ambient, /livox/health core_temp_c, work_state and hms_codes (odom_tools.desk_capture reports core_temp_c) and the shell temperature with a contact probe until the core rise flattens, then for a full hover and flight; abort the test at any temperature HMS code. Pass: no temperature HMS code and shell below the vendor 80 C limit at thermal steady state. The vendor 55 C figure is the ambient range"
+    due_gate: M5
+    impact_if_false: "The LiDAR warns or stops during flight; LIO loses its main update source and EV may drop (HAZ-06)"
+    status: UNVERIFIED
 
 risks_and_hazards:
   - id: HAZ-01
@@ -273,6 +281,17 @@ risks_and_hazards:
     residual_risk: "Open until ASM-07 is measured"
     owner: lio_lead
     gate: M2
+    status: OPEN
+  - id: HAZ-06
+    kind: hazard
+    title: "Mid-360S over-temperature warning or thermal stop in flight (WP-M0-15)"
+    severity: high
+    cause: "High ambient, ground soak before flight, solar load, a poor heat path or little airflow around the sensor; one diagnostic desk run (fan off, ambient and shell not measured) showed the core rising about 0.7 C per minute; the vendor documents a stop on over-temperature (HMS 0x0115 fatal) and no degC threshold or warning-to-stop lead time is known"
+    consequence: "Scans may degrade before a stop, then stop; LIO loses its main update source and EV may drop, after which PX4 falls back as in HAZ-01"
+    mitigation: "Done (detection only): livox_driver publishes core_temp_c and HMS codes on /livox/health (ERROR at level error or fatal, WARN at warning). Planned, not done: ASM-08 thermal measurement on the airframe; vendor cooling accessories if the margin is not shown; a shell temperature check with a stop criterion taken from a measured or vendor limit"
+    residual_risk: "Open: no flight-side reaction to a temperature warning is designed; idle did not reverse the core rise within 280 s on the desk; interim flight restrictions before M5 are an owner decision and are not set here"
+    owner: lio_lead
+    gate: M5
     status: OPEN
   - id: RSK-01
     kind: risk
