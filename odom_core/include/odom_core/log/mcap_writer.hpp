@@ -1,8 +1,10 @@
 // Pure C++17 MCAP v0 writer and Boot Header contract for M16 FlightRecorder.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <string>
 
 #include "odom_core/types/result.hpp"
@@ -12,8 +14,12 @@ namespace uav_odom::log
 
 struct BootHeader
 {
+  static constexpr double kUnset = std::numeric_limits<double>::quiet_NaN();
   std::string git_commit{}, build_flags{}, cpu_arch{}, airframe_id{}, lidar_serial{},
-    body_mask_sha256{}, extrinsics_sha256{}, m15_config_sha256{}, px4_config_sha256{};
+    extrinsics_sha256{}, m15_config_sha256{}, px4_config_sha256{};
+  // ADR-0007: ball centre in {L} and radius, no default: NaN until the caller sets them.
+  std::array<double, 3> c_body_l_m{kUnset, kUnset, kUnset};
+  double r_body_m{kUnset};
   bool git_dirty{false};
   double origin_lat_deg{0.0}, origin_alt_m{0.0}, origin_gamma_mps2{0.0};
   [[nodiscard]] bool is_valid() const noexcept;

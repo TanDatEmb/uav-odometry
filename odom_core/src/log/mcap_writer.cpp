@@ -10,6 +10,8 @@
 #include <cstring>
 #include <vector>
 
+#include "odom_core/preprocess/body_filter.hpp"
+
 namespace uav_odom::log
 {
 namespace
@@ -132,10 +134,13 @@ bool write_boot_meta(
     {"cpu_arch", h.cpu_arch},
     {"airframe_id", h.airframe_id},
     {"lidar_serial", h.lidar_serial},
-    {"body_mask_sha256", h.body_mask_sha256},
     {"extrinsics_sha256", h.extrinsics_sha256},
     {"m15_config_sha256", h.m15_config_sha256},
     {"px4_config_sha256", h.px4_config_sha256},
+    {"c_body_x_m", fmt_dbl("%.17g", h.c_body_l_m[0])},
+    {"c_body_y_m", fmt_dbl("%.17g", h.c_body_l_m[1])},
+    {"c_body_z_m", fmt_dbl("%.17g", h.c_body_l_m[2])},
+    {"r_body_m", fmt_dbl("%.17g", h.r_body_m)},
     {"git_dirty", h.git_dirty ? "true" : "false"},
     {"origin_lat_deg", fmt_dbl("%.9f", h.origin_lat_deg)},
     {"origin_alt_m", fmt_dbl("%.6f", h.origin_alt_m)},
@@ -179,9 +184,10 @@ bool BootHeader::is_valid() const noexcept
 {
   const bool strings_ok = !git_commit.empty() && !build_flags.empty() && !cpu_arch.empty() &&
                           !airframe_id.empty() && !lidar_serial.empty() &&
-                          !body_mask_sha256.empty() && !extrinsics_sha256.empty() &&
-                          !m15_config_sha256.empty() && !px4_config_sha256.empty();
-  return strings_ok && std::isfinite(origin_lat_deg) && std::isfinite(origin_alt_m) &&
+                          !extrinsics_sha256.empty() && !m15_config_sha256.empty() &&
+                          !px4_config_sha256.empty();
+  return strings_ok && preprocess::make_body_ball(c_body_l_m, r_body_m).is_ok() &&
+         std::isfinite(origin_lat_deg) && std::isfinite(origin_alt_m) &&
          std::isfinite(origin_gamma_mps2) && (origin_gamma_mps2 > 0.0);
 }
 

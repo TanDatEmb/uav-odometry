@@ -21,7 +21,8 @@ def _valid_boot_meta() -> dict:
     return {
         'git_commit': 'deadbeef', 'git_dirty': 'false', 'build_flags': '-O2',
         'cpu_arch': 'x86_64', 'airframe_id': 'quad_x', 'lidar_serial': 'MID360S_1',
-        'body_mask_sha256': 'aa', 'extrinsics_sha256': 'bb', 'm15_config_sha256': 'cc',
+        'c_body_x_m': '0.0', 'c_body_y_m': '0.0', 'c_body_z_m': '-0.05', 'r_body_m': '0.45',
+        'extrinsics_sha256': 'bb', 'm15_config_sha256': 'cc',
         'px4_config_sha256': 'dd', 'origin_lat_deg': '21.0', 'origin_alt_m': '15.0',
         'origin_gamma_mps2': '9.786',
     }
@@ -131,7 +132,23 @@ class LogAnalyzerTest(unittest.TestCase):
             bad_trig = pathlib.Path(tmp) / 'bad_trig.mcap'
             bad_trig.write_bytes(_build_mcap(_valid_boot_meta(), ok_msgs, inc={'reason_code': '7', 'trigger_ns': 'abc'}))
             self.assertFalse(analyze_mcap(bad_trig)['valid'])
-            self.assertEqual(len(REQUIRED_BOOT_FIELDS), 13)
+            self.assertEqual(len(REQUIRED_BOOT_FIELDS), 16)
+
+    def test_must_fail_body_ball_unset_nonfinite_or_out_of_range(self):
+        msgs = [(5, 5_000_000_000, b'c'), (1, 6_000_000_000, b'r')]
+        with tempfile.TemporaryDirectory() as tmp:
+            for field, value in (('r_body_m', '0.0'), ('r_body_m', '0.1'), ('r_body_m', '100.0'), ('r_body_m', 'nan'),
+                                 ('r_body_m', '-1'), ('c_body_x_m', 'inf'), ('c_body_z_m', 'x')):
+                boot = _valid_boot_meta()
+                boot[field] = value
+                path = pathlib.Path(tmp) / f'bad_{field}_{value}.mcap'
+                path.write_bytes(_build_mcap(boot, msgs))
+                self.assertFalse(analyze_mcap(path)['valid'], f'{field}={value}')
+            boot = _valid_boot_meta()
+            del boot['r_body_m']
+            path = pathlib.Path(tmp) / 'missing.mcap'
+            path.write_bytes(_build_mcap(boot, msgs))
+            self.assertFalse(analyze_mcap(path)['valid'])
 
     def test_incident_replay_preamble_golden_and_must_fail(self):
         inc = {'reason_code': '8', 'trigger_ns': '27000000000'}

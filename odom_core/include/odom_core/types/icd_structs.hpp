@@ -75,7 +75,7 @@ struct LidarPosteriorAck
 struct HealthSnapshot
 {
   CoreTimeNs t_pub_ns{};
-  std::uint32_t health_bits{0U}, r_lim_leak_count{0U}, log_drop_count{0U};
+  std::uint32_t health_bits{0U}, log_drop_count{0U};
   LidarModeState lidar_mode{LidarModeState::kBootstrap};
   LidarQuality lidar_quality{LidarQuality::kBlind};
   double ptp_offset_ms{0.0}, timesync_offset_ms{0.0}, t2_p99_ms{0.0};

@@ -5,7 +5,8 @@ from odom_tools import require_m15_param
 MAGIC = b'\x89MCAP0\r\n'
 REQUIRED_BOOT_FIELDS = (
     'git_commit', 'git_dirty', 'build_flags', 'cpu_arch', 'airframe_id', 'lidar_serial',
-    'body_mask_sha256', 'extrinsics_sha256', 'm15_config_sha256', 'px4_config_sha256',
+    'c_body_x_m', 'c_body_y_m', 'c_body_z_m', 'r_body_m',
+    'extrinsics_sha256', 'm15_config_sha256', 'px4_config_sha256',
     'origin_lat_deg', 'origin_alt_m', 'origin_gamma_mps2',
 )
 
@@ -33,7 +34,8 @@ def _read_map(buf: bytes, pos: int) -> tuple[dict[str, str], int]:
         raise ValueError('map length mismatch')
     return out, end
 
-def _validate_boot_header(boot: dict[str, str] | None, errors: list[str]) -> None:
+def _validate_boot_header(boot: dict[str, str] | None, errors: list[str],
+                          params_path: pathlib.Path | str | None = None) -> None:
     if boot is None:
         errors.append('missing uav_odom.boot_header metadata record')
         return
@@ -49,6 +51,23 @@ def _validate_boot_header(boot: dict[str, str] | None, errors: list[str]) -> Non
             errors.append('invalid non-finite or non-positive origin in boot_header')
     except ValueError:
         errors.append('non-numeric origin fields in boot_header')
+    _validate_body_ball(boot, errors, params_path)
+
+
+def _validate_body_ball(boot: dict[str, str], errors: list[str],
+                        params_path: pathlib.Path | str | None = None) -> None:
+    """ADR-0007: c_body finite, r_body inside (r_min, r_max) of M15; no default."""
+    r_min, r_max = require_m15_param('r_min', params_path)[0], require_m15_param('r_max', params_path)[0]
+    try:
+        centre = [float(boot[k]) for k in ('c_body_x_m', 'c_body_y_m', 'c_body_z_m')]
+        radius = float(boot['r_body_m'])
+    except (KeyError, ValueError):
+        errors.append('non-numeric body ball fields in boot_header')
+        return
+    if not (all(math.isfinite(v) for v in centre) and math.isfinite(radius)):
+        errors.append('non-finite body ball in boot_header')
+    elif not (r_min < radius < r_max):
+        errors.append(f'r_body_m {radius} outside ({r_min}, {r_max}) in boot_header')
 
 def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | None = None) -> dict:
     """Parse an MCAP v0 file sequentially, validating Boot Header, CRC32, and incident window."""
@@ -118,7 +137,7 @@ def analyze_mcap(path: pathlib.Path | str, params_path: pathlib.Path | str | Non
         errors.append('missing MCAP Header record')
     if not (saw_footer and saw_trailing_magic):
         truncated = True
-    _validate_boot_header(boot_hdr, errors)
+    _validate_boot_header(boot_hdr, errors, params_path)
     if (saw_footer or saw_trailing_magic) and data_end is None:
         errors.append('missing MCAP DataEnd record in closed segment')
     elif data_end is not None and crc_expected is not None and crc_expected != 0:
