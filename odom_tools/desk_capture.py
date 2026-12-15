@@ -26,6 +26,8 @@ import numpy as np
 from odom_tools import require_m15_param
 
 GAMMA_MPS2 = 9.80665  # the livox_driver default
+IMU_PERIOD_NS = 5_000_000  # ICD: Livox IMU 200 Hz
+SCAN_PERIOD_NS = 100_000_000  # the livox_driver default scan_period_ms
 FAULT_COUNTERS = ('udp_breaks', 'dropped_non_ptp', 'wrong_type_pkts', 'scan_overflows',
                   'accel_unit_faults')
 REPO = pathlib.Path(__file__).resolve().parents[1]
@@ -62,16 +64,20 @@ def stop_recorder(proc: subprocess.Popen, timeout_s: float = 60.0) -> None:
         raise RuntimeError('recorder did not stop and was killed; the bag may be incomplete')
 
 
-def timing(t_ns: np.ndarray) -> dict:
-    """Rate, jitter and lost periods of one stream, from its own stamps."""
+def timing(t_ns: np.ndarray, period_ns: int) -> dict:
+    """Rate, jitter and lost periods of one stream, from its own stamps.
+
+    Losses are counted against the nominal period: one estimated from the stream itself hides
+    drops that happen often. `rate_hz` is what was seen.
+    """
     dt = np.diff(np.asarray(t_ns, dtype=np.int64))
     if len(dt) == 0:
         return {'count': len(t_ns), 'not_increasing': 0, 'missing': 0}
-    period = float(np.median(dt[dt > 0])) if (dt > 0).any() else 0.0
-    lost = np.round(dt[dt > 0] / period).astype(np.int64) - 1 if period else np.array([0])
+    lost = np.round(dt[dt > 0] / period_ns).astype(np.int64) - 1
+    span = int(np.sum(dt))
     return {
         'count': len(t_ns), 'not_increasing': int((dt <= 0).sum()),
-        'missing': int(lost[lost > 0].sum()), 'rate_hz': 1e9 / period if period else 0.0,
+        'missing': int(lost[lost > 0].sum()), 'rate_hz': 1e9 * len(dt) / span if span > 0 else 0.0,
         'dt_min_ms': float(dt.min()) / 1e6, 'dt_max_ms': float(dt.max()) / 1e6,
         'dt_std_ms': float(dt.std()) / 1e6,
     }
@@ -87,7 +93,7 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
     """
     fails: list[str] = []
     stale: list[str] = []  # judged with a TREO timeout: diagnostic only
-    report: dict = {'imu': timing(imu['t_ns']), 'failures': fails, 'diagnostic_failures': stale}
+    report: dict = {'imu': timing(imu['t_ns'], IMU_PERIOD_NS), 'failures': fails, 'diagnostic_failures': stale}
     if report['imu']['count'] < 2:
         fails.append('no IMU messages')
     else:
@@ -141,7 +147,7 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
         if len(clouds) < 2:
             fails.append('no point clouds')
         else:
-            report['points'] = timing([c['t_ns'] for c in clouds]) | {
+            report['points'] = timing([c['t_ns'] for c in clouds], SCAN_PERIOD_NS) | {
                 'per_scan_min': min(c['points'] for c in clouds),
                 'per_scan_max': max(c['points'] for c in clouds),
                 'max_point_offset_ms': max(c['max_offset_ms'] for c in clouds),
@@ -161,12 +167,9 @@ def coverage(imu_t_ns, cloud_t_ns) -> list[str]:
     """
     if len(imu_t_ns) == 0:
         return []
-    period = float(np.median(np.diff(cloud_t_ns)))
-    if not period > 0:
-        return []  # already reported as not increasing
     ends = (('start', cloud_t_ns[0] - imu_t_ns[0]), ('end', imu_t_ns[-1] - cloud_t_ns[-1]))
     return [f'no point clouds for {gap * 1e-9:.1f} s at the {name} of the recording'
-            for name, gap in ends if int(gap / period) > 2]
+            for name, gap in ends if int(gap / SCAN_PERIOD_NS) > 2]
 
 
 def judge(report: dict) -> dict:

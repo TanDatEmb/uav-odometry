@@ -47,6 +47,8 @@ class DeskCaptureTest(unittest.TestCase):
         del dropped_scan[4]
         for name, args, text in (
             ('lost IMU sample', (imu(np.delete(t, 100)), health(), None), 'IMU missing: 1'),
+            ('every other sample pair lost', (imu(np.cumsum([5_000_000, 10_000_000] * 200)), health(), None),
+             'IMU missing: 200'),
             ('time stands still', (imu(back), health(), None), 'IMU not_increasing'),
             ('no IMU', (imu(t[:0]), health(), None), 'no IMU messages'),
             ('NaN gyro', (nan, health(), None), 'non-finite'),
