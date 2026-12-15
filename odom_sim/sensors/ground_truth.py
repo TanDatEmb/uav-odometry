@@ -80,8 +80,8 @@ def estimate_lag_ms(
     ground-truth yaw by the most nearly constant offset. Needs a yaw rate that varies.
     Gazebo only. `rule` is how a sample is integrated: 'end_of_step' is what Gazebo does (the
     sample stamped t drives the step ENDING at t, measured by `step_convention_errors`);
-    'trapezoid' treats samples as instantaneous, as an estimator would, and reads half a step
-    (2 ms at 250 Hz) later on the same data.
+    'trapezoid' treats samples as instantaneous, as an estimator would, and reads half a world
+    step later on the same data (the gate verdict uses this reading).
     """
     gt_t = np.array(gt_t_ns, dtype=np.int64)
     gyro_t = np.array(gyro_t_ns, dtype=np.int64)

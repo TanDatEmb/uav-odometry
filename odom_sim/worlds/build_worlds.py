@@ -2,7 +2,8 @@
 
 Primitives only (no downloaded models). Sizes and layouts are asset choices that show the LiDAR
 feature of each row of the spec table "Môi trường"; no threshold depends on them. Physics, magnetic
-field and geodetic origin are copied from PX4-gazebo-models `worlds/default.sdf` @ a15af96, for PX4 SITL,
+field and geodetic origin are copied from PX4-gazebo-models `worlds/default.sdf` @ a15af96 (the
+step is 1 ms, not 4 ms: WP-M0-10), for PX4 SITL,
 which loads the sensor plugins from its own `server.config`. Not yet run together with PX4.
 Moving objects and sensor disturbances are not modelled here.
 """
@@ -13,8 +14,8 @@ import sys
 import xml.etree.ElementTree as ET
 
 _HEADER = """
-<physics type="ode"><max_step_size>0.004</max_step_size><real_time_factor>1.0</real_time_factor>
-<real_time_update_rate>250</real_time_update_rate></physics>
+<physics type="ode"><max_step_size>0.001</max_step_size><real_time_factor>1.0</real_time_factor>
+<real_time_update_rate>1000</real_time_update_rate></physics>
 <gravity>0 0 -9.8</gravity><magnetic_field>6e-06 2.3e-05 -4.2e-05</magnetic_field>
 <atmosphere type="adiabatic"/>
 <light name="sun" type="directional"><pose>0 0 500 0 0 0</pose><direction>0.001 0.625 -0.78</direction>
