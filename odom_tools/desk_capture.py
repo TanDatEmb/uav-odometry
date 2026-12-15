@@ -5,8 +5,9 @@ terminal too: export FASTRTPS_DEFAULT_PROFILES_FILE=$PWD/odom_tools/fastdds_larg
     python3 -m odom_tools.desk_capture record <new dir> --seconds 600 --still
     python3 -m odom_tools.desk_capture check <bag dir> [--still]
 `record` writes a bag (IMU and health; add --points for point clouds) and checks it.
-Exit code 0 pass, 1 fail, 2 wrong use. A fail is a structural fault; rates and noise are only
-reported, because no threshold for them exists yet.
+Exit code 0 pass, 1 fail, 2 wrong use. FAIL is a structural fault. FAIL_DIAGNOSTIC rests only on
+`livox_stale_timeout`, which is TREO until the hardware bench. Rates and noise are only reported,
+because no threshold for them exists yet.
 """
 import argparse
 import json
@@ -60,7 +61,8 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
     stopped early, which gaps between samples cannot show.
     """
     fails: list[str] = []
-    report: dict = {'imu': timing(imu['t_ns']), 'failures': fails}
+    stale: list[str] = []  # judged with a TREO timeout: diagnostic only
+    report: dict = {'imu': timing(imu['t_ns']), 'failures': fails, 'diagnostic_failures': stale}
     if report['imu']['count'] < 2:
         fails.append('no IMU messages')
     else:
@@ -86,7 +88,7 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
     if end_ns is not None and imu.get('last_recv_ns') is not None:
         silent_s = (end_ns - imu['last_recv_ns']) * 1e-9
         if silent_s > require_m15_param('livox_stale_timeout')[0]:
-            fails.append(f'IMU stopped {silent_s:.1f} s before the end of the recording')
+            stale.append(f'IMU stopped {silent_s:.1f} s before the end of the recording')
 
     # Counters are cumulative since driver start: only what rises after PTP lock counts.
     locked = [i for i, h in enumerate(health) if h.get('ptp_locked') == 'true']
@@ -102,7 +104,7 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
         report['driver_counters'] = {
             k: int(after[-1][k]) - int(after[0][k]) for k in FAULT_COUNTERS if k not in absent}
         if any(h.get('stale') == 'true' for h in after[1:]):
-            fails.append('driver reported a stale stream')
+            stale.append('driver reported a stale stream')
         fails += [f'driver {k} rose by {v}' for k, v in report['driver_counters'].items() if v]
 
     if clouds is not None:
@@ -117,7 +119,32 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
             for name in ('not_increasing', 'missing', 'non_finite_points'):
                 if report['points'][name]:
                     fails.append(f'points {name}: {report["points"][name]}')
-    report['passed'] = not fails
+            fails += coverage(imu['t_ns'], [c['t_ns'] for c in clouds])
+    return judge(report)
+
+
+def coverage(imu_t_ns, cloud_t_ns) -> list[str]:
+    """Scans must span the IMU stream; both are on the sensor clock.
+
+    A scan is stamped at its start and published when complete, so up to two periods may be
+    open at either end.
+    """
+    if len(imu_t_ns) == 0:
+        return []
+    period = float(np.median(np.diff(cloud_t_ns)))
+    if not period > 0:
+        return []  # already reported as not increasing
+    ends = (('start', cloud_t_ns[0] - imu_t_ns[0]), ('end', imu_t_ns[-1] - cloud_t_ns[-1]))
+    return [f'no point clouds for {gap * 1e-9:.1f} s at the {name} of the recording'
+            for name, gap in ends if int(gap / period) > 2]
+
+
+def judge(report: dict) -> dict:
+    if report['failures']:
+        report['verdict'] = 'FAIL'
+    else:
+        report['verdict'] = 'FAIL_DIAGNOSTIC' if report['diagnostic_failures'] else 'PASS'
+    report['passed'] = report['verdict'] == 'PASS'
     return report
 
 
@@ -213,7 +240,7 @@ def main(argv: list[str] | None = None) -> int:
         lost = recorder_lost(log.read_text(errors='ignore')) if log.exists() else 0
         if lost:
             report['failures'].append(f'the recorder lost {lost} messages (see record.log)')
-            report['passed'] = False
+            judge(report)
     except (OSError, ValueError, RuntimeError) as err:
         print(f'ERROR: {err}', file=sys.stderr)
         return 2

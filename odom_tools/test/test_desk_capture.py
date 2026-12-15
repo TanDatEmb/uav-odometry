@@ -20,7 +20,7 @@ def health(**last):
     return [{'ptp_locked': 'false', 'dropped_non_ptp': '1'}, base, {**base, **last}]
 
 
-def clouds(n=10):
+def clouds(n=20):
     return [{'t_ns': i * 100_000_000, 'points': 20000, 'max_offset_ms': 99.0, 'non_finite': 0}
             for i in range(n)]
 
@@ -48,7 +48,8 @@ class DeskCaptureTest(unittest.TestCase):
             ('driver drops packets', (imu(), health(udp_breaks='4'), None), 'udp_breaks rose by 1'),
             ('one locked message', (imu(), health()[:2], None), 'fewer than two'),
             ('counter missing', (imu(), [{'ptp_locked': 'true'}] * 2, None), 'health lacks'),
-            ('stale stream', (imu(), health(stale='true'), None), 'stale'),
+            ('clouds stop half way', (imu(), health(), clouds(8)), 'at the end'),
+            ('clouds start late', (imu(), health(), clouds()[10:]), 'at the start'),
             ('never locked', (imu(), [{'ptp_locked': 'false'}], None), 'PTP never locked'),
             ('lock lost', (imu(), health() + [{**health()[-1], 'ptp_locked': 'false'}], None), 'PTP lock lost'),
             ('accel still in g', (imu(accel_z=1.0), health(), None), 'accel norm at rest'),
@@ -61,9 +62,12 @@ class DeskCaptureTest(unittest.TestCase):
 
     def test_must_fail_stream_stopping_early(self):
         stream = {**imu(), 'last_recv_ns': 10_000_000_000}
-        self.assertEqual(check(stream, health(), None, False, end_ns=10_100_000_000)['failures'], [])
-        failures = check(stream, health(), None, False, end_ns=15_000_000_000)['failures']
-        self.assertTrue(any('stopped 5.0 s' in f for f in failures), failures)
+        self.assertEqual(check(stream, health(), None, False, end_ns=10_100_000_000)['verdict'], 'PASS')
+        for report in (check(stream, health(), None, False, end_ns=15_000_000_000),
+                       check(imu(), health(stale='true'), None, False)):
+            # The timeout is TREO: never a structural failure, never a pass.
+            self.assertEqual((report['verdict'], report['failures'], report['passed']),
+                             ('FAIL_DIAGNOSTIC', [], False))
 
     def test_net_turn_has_the_sign_of_gyro_z(self):
         turn = imu()
