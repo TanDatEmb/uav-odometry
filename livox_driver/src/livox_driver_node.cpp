@@ -1,10 +1,17 @@
 #include "livox_driver/livox_driver_node.hpp"
 
+#include <arpa/inet.h>
+#include <stdlib.h>
+#include <unistd.h>
+
+#include <algorithm>
 #include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstring>
+#include <filesystem>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <thread>
 
 #include "livox_lidar_api.h"
 #include "livox_lidar_def.h"
@@ -30,8 +37,64 @@ struct SdkBridge
     SetLivoxLidarInfoChangeCallback(n ? on_info : nullptr, n);
     g_sdk_active.store(n != nullptr);
   }
+  static void on_status(
+    livox_status st, std::uint32_t h, LivoxLidarDiagInternalInfoResponse * r, void * ctx)
+  {
+    auto * n = static_cast<LivoxDriverNode *>(ctx);
+    if (!n || !r || st != kLivoxLidarStatusSuccess || r->ret_code != 0U) {
+      return;
+    }
+    if (const Lock lk(n->mtx_); n->registry_.accepts(h)) {
+      // A control frame is at most 1400 bytes (vendor protocol) and the SDK receive buffer is
+      // 8192 bytes, so this bound stays inside the allocation; the SDK gives no payload length.
+      static_cast<void>(parse_sensor_status(r->data, 1400U, r->param_num, n->health_.sensor));
+    }
+  }
+  static void on_idle_ack(
+    livox_status st, std::uint32_t, LivoxLidarAsyncControlResponse * r, void * ctx)
+  {
+    if (auto * n = static_cast<LivoxDriverNode *>(ctx);
+        n && st == kLivoxLidarStatusSuccess && r && r->ret_code == 0U) {
+      n->idle_acked_.store(true);
+    }
+  }
+  static void query_status(LivoxDriverNode * n)
+  {
+    std::uint32_t h = 0U;
+    {
+      const Lock lk(n->mtx_);
+      if (!n->registry_.has_primary) {
+        return;
+      }
+      h = n->registry_.primary;
+    }
+    static_cast<void>(QueryLivoxLidarInternalInfo(h, on_status, n));
+  }
+  // Vendor work states: 0x01 sampling, 0x02 idle. The SDK enum calls 0x02 "WakeUp".
+  static void request_idle(LivoxDriverNode * n)
+  {
+    std::uint32_t h = 0U;
+    {
+      const Lock lk(n->mtx_);
+      if (!n->registry_.has_primary) {
+        return;
+      }
+      h = n->registry_.primary;
+    }
+    n->shutting_down_.store(true);
+    n->idle_acked_.store(false);
+    if (SetLivoxLidarWorkMode(h, kLivoxLidarWakeUp, on_idle_ack, n) != kLivoxLidarStatusSuccess) {
+      return;
+    }
+    for (int k = 0; k < 100 && !n->idle_acked_.load(); ++k) {
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+  }
   static void send_cmd(LivoxDriverNode * n, std::uint32_t h, std::size_t idx)
   {
+    if (n->shutting_down_.load()) {
+      return;  // the sensor is being set to idle; never send it back to sampling
+    }
     if (const Lock lk(n->mtx_); !n->registry_.accepts(h) || !n->handshake_.begin(idx)) {
       return;
     }
@@ -192,7 +255,26 @@ DiagArr build_health_msg(
       break;
     }
   }
+  const auto hms_level = worst_hms_level(h.sensor);
+  const bool sensor_fault = h.sensor.work_state == 0x04U || hms_level >= 3U;
+  if (sensor_fault && st.level != DS::ERROR) {
+    st.set__message("sensor_fault").set__level(DS::ERROR);
+  }
+  else if (hms_level == 2U && st.level == DS::OK) {
+    st.set__message("sensor_warning").set__level(DS::WARN);
+  }
   auto add = [&](const char * k, auto v) { st.values.emplace_back().set__key(k).set__value(v); };
+  add("sensor_status_seen", h.sensor.seen ? "true" : "false");
+  add("work_state", std::to_string(h.sensor.work_state));
+  add(
+    "core_temp_c", h.sensor.core_temp_centi == kTempUnknown
+                     ? "unknown"
+                     : std::to_string(static_cast<double>(h.sensor.core_temp_centi) / 100.0));
+  std::string hms_text;
+  for (const auto code : h.sensor.hms) {
+    hms_text += code != 0U ? (hms_text.empty() ? "" : ",") + std::to_string(code) : "";
+  }
+  add("hms_codes", hms_text);
   add("ptp_locked", h.ptp_locked ? "true" : "false");
   add("stale", stale ? "true" : "false");
   add("config_ready", h.config_ready ? "true" : "false");
@@ -209,6 +291,20 @@ DiagArr build_health_msg(
   }
   return arr;
 }
+std::string host_config_json(const std::string & host_ip)
+{
+  in_addr addr{};
+  if (inet_pton(AF_INET, host_ip.c_str(), &addr) != 1) {
+    return {};
+  }
+  return R"({"Mid360s":{"lidar_net_info":{"cmd_data_port":56100,"push_msg_port":56200,)"
+         R"("point_data_port":56300,"imu_data_port":56400,"log_data_port":56500},)"
+         R"("host_net_info":[{"host_ip":")" +
+         host_ip +
+         R"(","multicast_ip":"224.1.1.5",)"
+         R"("cmd_data_port":56101,"push_msg_port":56201,"point_data_port":56301,)"
+         R"("imu_data_port":56401,"log_data_port":56501}]}})";
+}
 LivoxDriverNode::LivoxDriverNode(const rclcpp::NodeOptions & opts)
 : rclcpp::Node("livox_driver", opts)
 {
@@ -220,7 +316,8 @@ LivoxDriverNode::LivoxDriverNode(const rclcpp::NodeOptions & opts)
   imu_frame_id_ = dp("imu_frame_id", std::string{"livox_imu"});
   scan_pattern_ = static_cast<int>(dp("scan_pattern", -1));
   dual_emit_ = static_cast<int>(dp("dual_emit", -1));
-  const bool pat_bad = scan_pattern_ < -1 || scan_pattern_ > 2;
+  const bool pat_bad =
+    scan_pattern_ < -1 || scan_pattern_ > 0;  // vendor: only non-repetitive (0) is supported
   const bool dual_bad = dual_emit_ < -1 || dual_emit_ > 1;
   cmd_mask_ = static_cast<std::uint8_t>(
     ConfigHandshake::kCoreMask | (scan_pattern_ >= 0 ? (1U << 3U) : 0U) |
@@ -240,6 +337,9 @@ LivoxDriverNode::LivoxDriverNode(const rclcpp::NodeOptions & opts)
   pub_imu_ = create_publisher<ImuMsg>("/livox/imu", rclcpp::SensorDataQoS());
   pub_health_ = create_publisher<DiagArr>("/livox/health", rclcpp::QoS(10).reliable());
   auto tick = [this]() {
+    if (sdk_started_) {
+      SdkBridge::query_status(this);
+    }
     pub_health_->publish(build_health_msg(health_snapshot(), now(), steady_now_ns(), stale_ns_));
   };
   health_timer_ = create_wall_timer(std::chrono::seconds(1), tick);
@@ -255,8 +355,27 @@ LivoxDriverNode::LivoxDriverNode(const rclcpp::NodeOptions & opts)
   else if (want_sdk) {
     handshake_.reset(cmd_mask_);
     SdkBridge::set_sdk(this);
-    const bool init_ok =
-      !cfg.empty() ? LivoxLidarSdkInit(cfg.c_str()) : LivoxLidarSdkInit(nullptr, host_ip.c_str());
+    // The SDK quick start (`LivoxLidarSdkInit(nullptr, ip)`) leaves its framework config null and
+    // crashes on the first sensor packet, so a host IP is turned into the same JSON config.
+    std::string tmp_cfg, cfg_path = cfg;
+    if (cfg_path.empty()) {
+      const auto json = host_config_json(host_ip);
+      std::string name = (std::filesystem::temp_directory_path() / "livox_driver_XXXXXX").string();
+      if (const int fd = json.empty() ? -1 : ::mkstemp(name.data()); fd >= 0) {
+        const bool wrote =
+          ::write(fd, json.data(), json.size()) == static_cast<ssize_t>(json.size());
+        const bool closed = ::close(fd) == 0;
+        tmp_cfg = name;
+        if (wrote && closed) {
+          cfg_path = name;
+        }
+      }
+    }
+    const bool init_ok = !cfg_path.empty() && LivoxLidarSdkInit(cfg_path.c_str());
+    if (!tmp_cfg.empty()) {
+      std::error_code ec;
+      std::filesystem::remove(tmp_cfg, ec);  // only a file this call created
+    }
     if (!(sdk_started_ = init_ok && LivoxLidarSdkStart())) {
       SdkBridge::set_sdk(nullptr);
       health_.sdk_error = true;
@@ -266,6 +385,7 @@ LivoxDriverNode::LivoxDriverNode(const rclcpp::NodeOptions & opts)
 LivoxDriverNode::~LivoxDriverNode()
 {
   if (sdk_started_) {
+    SdkBridge::request_idle(this);
     SdkBridge::set_sdk(nullptr);
   }
 }

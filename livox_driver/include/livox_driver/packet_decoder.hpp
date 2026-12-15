@@ -51,6 +51,21 @@ struct DecodedImuPacket
 };
 [[nodiscard]] DecodedPointPacket decode_point_packet(const std::uint8_t * data, std::size_t size);
 [[nodiscard]] DecodedImuPacket decode_imu_packet(const std::uint8_t * data, std::size_t size);
+// Sensor state read by the control query (vendor protocol Mid-360 series: 0x8006, 0x8007, 0x8011).
+inline constexpr std::int32_t kTempUnknown = INT32_MIN;
+struct SensorStatus
+{
+  bool seen{false};
+  std::uint8_t work_state{0U};  // 0x01 sampling, 0x02 idle, 0x04 error, 0x05 self-check, ...
+  std::int32_t core_temp_centi{kTempUnknown};  // 0.01 degC
+  std::array<std::uint32_t, 8U> hms{};         // id in bits 31..16, level in bits 7..0
+};
+// `data` is LivoxLidarDiagInternalInfoResponse::data: param_num of {key u16, length u16, value}.
+// Reads at most `max_bytes`; a malformed list returns false and leaves `out` unchanged.
+[[nodiscard]] bool parse_sensor_status(
+  const std::uint8_t * data, std::size_t max_bytes, std::uint16_t param_num, SensorStatus & out);
+// Highest HMS level in the list: 1 info, 2 warning, 3 error, 4 fatal (vendor HMS table), 0 none.
+[[nodiscard]] std::uint8_t worst_hms_level(const SensorStatus & s) noexcept;
 [[nodiscard]] inline Vec3d convert_imu_accel_mps2(const Vec3d & g) noexcept
 {
   return {g[0] * kStdGravityMps2, g[1] * kStdGravityMps2, g[2] * kStdGravityMps2};

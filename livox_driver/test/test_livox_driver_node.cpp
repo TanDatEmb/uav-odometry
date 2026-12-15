@@ -115,6 +115,50 @@ TEST(LivoxDriverNodeTest, HealthFlagsStaleAndDeviceFaults)
   EXPECT_EQ(level(wait, kT0).message, "configuring");
 }
 
+TEST(LivoxDriverNodeTest, HealthReportsTemperatureAndSensorFaults)
+{
+  DriverHealth h;
+  h.ptp_locked = true;
+  h.sensor.seen = true;
+  h.sensor.work_state = 0x01U;
+  h.sensor.core_temp_centi = 4560;
+  auto value = [](const DiagArr & m, const std::string & key) {
+    for (const auto & kv : m.status[0].values) {
+      if (kv.key == key) {
+        return kv.value;
+      }
+    }
+    return std::string("<missing>");
+  };
+  rclcpp::Time t(0, 0, RCL_ROS_TIME);
+  auto ok = build_health_msg(h, t);
+  EXPECT_EQ(value(ok, "core_temp_c").substr(0, 5), "45.60");
+  EXPECT_EQ(value(ok, "work_state"), "1");
+  EXPECT_EQ(ok.status[0].level, diagnostic_msgs::msg::DiagnosticStatus::OK);
+  h.sensor.hms[0] = 0x01020002U;  // environment temperature slightly high, warning
+  EXPECT_EQ(build_health_msg(h, t).status[0].level, diagnostic_msgs::msg::DiagnosticStatus::WARN);
+  h.sensor.hms[0] = 0x01140003U;  // environment temperature high, error
+  auto err = build_health_msg(h, t);
+  EXPECT_EQ(err.status[0].level, diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+  EXPECT_EQ(value(err, "hms_codes"), std::to_string(0x01140003U));
+  h.sensor.hms[0] = 0U;
+  h.sensor.work_state = 0x04U;  // sensor error state
+  EXPECT_EQ(build_health_msg(h, t).status[0].level, diagnostic_msgs::msg::DiagnosticStatus::ERROR);
+  EXPECT_EQ(value(build_health_msg(DriverHealth{}, t), "core_temp_c"), "unknown");
+}
+
+TEST(LivoxDriverNodeTest, HostConfigJsonOnlyForDottedIpv4)
+{
+  const auto json = host_config_json("192.168.1.5");
+  EXPECT_NE(json.find(R"("host_ip":"192.168.1.5")"), std::string::npos);
+  EXPECT_NE(json.find("\"point_data_port\":56301"), std::string::npos);
+  for (const char * bad :
+       {"", "abc", "1.2.3", "1.2.3.4.5", "1.1.1.1\",\"x", "192.168.1.5 ", "...", ".1.2.3", "1..2.3",
+        "999.1.1.1", "1234.5.6.7"}) {
+    EXPECT_TRUE(host_config_json(bad).empty()) << bad;
+  }
+}
+
 TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
 {
   // Proves linking liblivox_lidar_sdk_static.a with -Wl,--exclude-libs does not crash rclcpp::init.
@@ -259,7 +303,7 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
     rclcpp::Parameter("host_ip", std::string("127.0.0.1")),
     rclcpp::Parameter("lidar_frame_id", std::string("mid360s_front_lidar")),
     rclcpp::Parameter("imu_frame_id", std::string("mid360s_front_imu")),
-    rclcpp::Parameter("scan_pattern", 1),
+    rclcpp::Parameter("scan_pattern", 0),
     rclcpp::Parameter("dual_emit", 0),
   });
   auto hip_node = std::make_shared<LivoxDriverNode>(hip_opts);
@@ -289,7 +333,7 @@ TEST(LivoxDriverNodeTest, NodeInitHiddenSpdlogAndGuards)
 
   // Must-fail: invalid scan_pattern (9) and dual_emit (2) fail closed without starting SDK2.
   rclcpp::NodeOptions bad_pat_opts;
-  bad_pat_opts.parameter_overrides({rclcpp::Parameter("scan_pattern", 9)});
+  bad_pat_opts.parameter_overrides({rclcpp::Parameter("scan_pattern", 1)});
   auto bad_pat = std::make_shared<LivoxDriverNode>(bad_pat_opts);
   EXPECT_TRUE(bad_pat->health_snapshot().config_failed);
   EXPECT_FALSE(bad_pat->health_snapshot().config_ready);

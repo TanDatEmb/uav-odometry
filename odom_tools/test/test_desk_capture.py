@@ -93,6 +93,14 @@ class DeskCaptureTest(unittest.TestCase):
         got = cloud_summary(7, 2, 32, data)
         self.assertEqual((got['points'], got['non_finite'], got['max_offset_ms']), (2, 1, 50.0))
 
+    def test_core_temperature_is_reported_and_unknown_is_ignored(self):
+        hs = health(core_temp_c='41.5')
+        hs[1]['core_temp_c'] = '47.25'
+        hs.append({**hs[1], 'core_temp_c': 'unknown'})
+        got = check(imu(), hs, None, still=True)['core_temp_c']
+        self.assertEqual(got, {'max': 47.25, 'last': 41.5, 'samples': 2})
+        self.assertIsNone(check(imu(), health(), None, still=True)['core_temp_c'])
+
     def test_health_entry_keeps_level_and_reason(self):
         status = types.SimpleNamespace(
             level=b'\x02', message='sdk_error', values=[types.SimpleNamespace(key='k', value='v')])
