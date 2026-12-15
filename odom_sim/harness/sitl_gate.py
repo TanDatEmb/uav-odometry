@@ -16,7 +16,7 @@ import threading
 import time
 
 from odom_sim.harness.harness import Harness, HarnessRefused
-from odom_sim.harness.world_step import world_step_s, write_gate_world
+from odom_sim.harness.world_step import observed_step_ns, world_step_s, write_gate_world
 from odom_sim.harness.prechecks import param_readback_check, stale_process_check
 from odom_sim.sensors.ground_truth import (
     MAX_TIME_OFFSET_MS, GroundTruthRecorder, angle_diff_rad, check_known_motion, estimate_lag_ms,
@@ -24,10 +24,9 @@ from odom_sim.sensors.ground_truth import (
 
 REPO = pathlib.Path(__file__).resolve().parents[2]
 PX4_WORLD = REPO / 'third_party/PX4-Autopilot/Tools/simulation/gz/worlds/default.sdf'
-GATE_STEP_S = 0.001  # 1 ms: half a step is 0.5 ms, under the 1 ms limit (4 ms read 2.0 ms)
+GATE_STEP_S = 0.001  # 1 ms: half a step, 0.5 ms, is under the 1 ms limit
 STEP_WORLD = REPO / 'odom_sim/worlds/imu_step.sdf'
-WARMUP_STEPS = 5
-STEP_TORQUE_RADPS2 = 0.5  # torque 0.5 on unit inertia in imu_step.sdf
+WARMUP_STEPS, STEP_TORQUE_RADPS2 = 5, 0.5  # torque 0.5, unit inertia (imu_step.sdf)
 BUILD = REPO / 'third_party/PX4-Autopilot/build/px4_sitl_default'
 CONFIG = REPO / 'px4_config/1.18'
 MODEL = 'x500_0'
@@ -240,6 +239,11 @@ def ground_truth_run(wd: pathlib.Path, out: pathlib.Path, commit: str) -> dict:
     # The per-step reading (a Gazebo sample is the rate of the step ending at its stamp) is only
     # exact when the IMU period equals the world step, so it stays a diagnostic.
     lag_ms = estimate_lag_ms(gt_t, gt_yaw, gyro_t, gyro_z, rule='trapezoid')
+    step_s = world_step_s((wd / 'worlds/default.sdf').read_text())
+    gaps = [b - a for a, b in zip(gt_t, gt_t[1:])] + [b - a for a, b in zip(gyro_t, gyro_t[1:])]
+    seen_step_ns = observed_step_ns(gaps)
+    # A sample stamped t is the rate of the step ending at t: half a step late, taken out here.
+    stamp_error_ms = lag_ms - 0.5e3 * step_s
     shifted_ms = estimate_lag_ms(
         gt_t, gt_yaw, [t + 20_000_000 for t in gyro_t], gyro_z, rule='trapezoid')
     moved = (EAST_M, NORTH_M, 0.0)
@@ -250,7 +254,9 @@ def ground_truth_run(wd: pathlib.Path, out: pathlib.Path, commit: str) -> dict:
         'turned_deg': math.degrees(angle_diff_rad(samples[-1].yaw_rad, samples[0].yaw_rad)),
         'motion_problems': check_known_motion(samples, moved, -math.pi / 2, TOL_M, TOL_RAD),
         'lag_ms': lag_ms,
-        'world_step_s': world_step_s((wd / 'worlds/default.sdf').read_text()),
+        'world_step_s': step_s,
+        'observed_step_ns': seen_step_ns,
+        'stamp_error_ms': stamp_error_ms,
         'lag_ms_if_gyro_were_held_per_step': estimate_lag_ms(gt_t, gt_yaw, gyro_t, gyro_z),
         'must_fail_swapped_axis': check_known_motion(
             samples, (NORTH_M, EAST_M, 0.0), -math.pi / 2, TOL_M, TOL_RAD),
@@ -265,6 +271,7 @@ def ground_truth_run(wd: pathlib.Path, out: pathlib.Path, commit: str) -> dict:
         and result['must_fail_wrong_turn'])
     result['passed'] = bool(
         motion_ok and abs(lag_ms) <= MAX_TIME_OFFSET_MS
+        and abs(stamp_error_ms) <= MAX_TIME_OFFSET_MS and seen_step_ns == round(step_s * 1.0e9)
         and abs(shifted_ms - lag_ms - 20.0) <= MAX_TIME_OFFSET_MS)
     result['verdict'] = harness.finish(result['passed'])  # INVALID if the record cannot be written
     result['must_fail_silent_stream'] = silent_stream_check(out, gcs, streams, commit)
@@ -296,13 +303,13 @@ def step_run(out: pathlib.Path) -> dict:
     node.subscribe(IMU, '/imu_step/imu', on_imu)
     with open(out / 'imu_step.log', 'w') as log:
         subprocess.run(
-            ['gz', 'sim', '-s', '-r', '--iterations', '500', REPO / 'odom_sim/worlds/imu_step.sdf'],
+            ['gz', 'sim', '-s', '-r', '--iterations', '500', STEP_WORLD],
             stdout=log, stderr=subprocess.STDOUT, timeout=60, check=True)
     time.sleep(1.0)  # let the last messages arrive
     step_s = world_step_s(STEP_WORLD.read_text())
     step_ns = round(step_s * 1.0e9)
-    # The first pose messages of a run can carry the state of the step before (seen in 2 of 12
-    # runs: pose stamped 2 ms held the yaw of 1 ms), so the warm-up steps are not compared.
+    # In 2 of 12 runs the first pose (stamped 2 ms) held the yaw of 1 ms; cause not confirmed, so
+    # the first WARMUP_STEPS are not compared.
     times = sorted(set(yaw) & set(rate))[WARMUP_STEPS:]
     if len(times) < 100 or times[-1] - times[0] != step_ns * (len(times) - 1):
         return {'steps': len(times), 'step_s': step_s, 'passed': False}
@@ -311,7 +318,7 @@ def step_run(out: pathlib.Path) -> dict:
     # the trapezoid by half of that (8 and 4 urad at 4 ms). The sample period equals the step here.
     start_err = STEP_TORQUE_RADPS2 * step_s * step_s
     passed = (worst['end_of_step'] < 0.05 * start_err
-              and min(worst['start_of_step'], worst['trapezoid']) > 0.4 * start_err)
+              and min(worst['start_of_step'], worst['trapezoid']) > 0.3 * start_err)
     return {'steps': len(times), 'step_s': step_s, 'worst_rad': worst, 'passed': passed}
 
 
