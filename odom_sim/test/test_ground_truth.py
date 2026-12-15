@@ -3,7 +3,8 @@ import math
 import unittest
 
 from odom_sim.sensors.ground_truth import (
-    GroundTruthRecorder, angle_diff_rad, check_known_motion, check_time_alignment)
+    GroundTruthRecorder, angle_diff_rad, check_known_motion, check_time_alignment, estimate_lag_ms,
+    step_convention_errors)
 
 NORTH_10M_RIGHT_90 = ((0.0, 10.0, 0.0), -math.pi / 2)  # ENU: north is +y, a right turn is negative
 
@@ -56,6 +57,34 @@ class GroundTruthTest(unittest.TestCase):
         self.assertTrue(check_time_alignment(gt, [t + 2_000_000 for t in gt]))  # 2 ms
         self.assertTrue(check_time_alignment(gt, gt[:-1]))
         self.assertTrue(check_time_alignment([], []))
+
+
+    def test_lag_is_read_from_content_golden_and_must_fail(self):
+        t, yaw, rate = turning()
+        gt_t, gt_yaw = t[20:-20:5], yaw[20:-20:5]  # pose at 50 Hz, gyro at 250 Hz
+        self.assertAlmostEqual(estimate_lag_ms(gt_t, gt_yaw, t, rate), 0.0, delta=0.2)
+        late = estimate_lag_ms(gt_t, gt_yaw, [v + 20_000_000 for v in t], rate)
+        self.assertAlmostEqual(late, 20.0, delta=0.2)
+        half_step = estimate_lag_ms(gt_t, gt_yaw, t, rate, rule='trapezoid')
+        self.assertAlmostEqual(half_step, 2.0, delta=0.2)
+        with self.assertRaises(ValueError):
+            estimate_lag_ms(t, yaw, t[:5], rate[:5])
+
+    def test_step_convention_golden_and_must_fail(self):
+        worst = step_convention_errors(*turning())
+        self.assertLess(worst['end_of_step'], 1e-12)
+        self.assertGreater(worst['start_of_step'], 1e-6)
+        self.assertGreater(worst['trapezoid'], 1e-6)
+
+
+def turning(steps=1000, dt_ns=4_000_000):
+    """A yaw rate that rises and falls, stepped the way Gazebo steps it (rate first, then angle)."""
+    t = [k * dt_ns for k in range(steps)]
+    rate = [0.8 * math.sin(2.0 * math.pi * k / steps) ** 2 for k in range(steps)]
+    yaw = [0.0]
+    for k in range(1, steps):
+        yaw.append(yaw[-1] + rate[k] * dt_ns * 1e-9)
+    return t, yaw, rate
 
 
 if __name__ == '__main__':
