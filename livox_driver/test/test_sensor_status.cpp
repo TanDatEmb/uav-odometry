@@ -45,6 +45,15 @@ TEST(SensorStatusTest, ParsesVendorLayout)
   EXPECT_EQ(worst_hms_level(SensorStatus{}), 0U);
 }
 
+TEST(SensorStatusTest, PartialAnswerIsUsableButOtherFailuresAreNot)
+{
+  EXPECT_TRUE(query_answer_usable(0x00U));
+  EXPECT_TRUE(query_answer_usable(0x20U));  // some key unsupported, rest answered
+  for (const std::uint8_t bad : {0x01U, 0x02U, 0x03U, 0x21U, 0x23U, 0x24U}) {
+    EXPECT_FALSE(query_answer_usable(bad));
+  }
+}
+
 TEST(SensorStatusTest, MustFailMalformedAnswers)
 {
   auto buf = kv(0x8007U, {0x2EU, 0xFBU, 0xFFU, 0xFFU});

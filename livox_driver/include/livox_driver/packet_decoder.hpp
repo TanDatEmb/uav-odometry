@@ -64,6 +64,13 @@ struct SensorStatus
 // Reads at most `max_bytes`; a malformed list returns false and leaves `out` unchanged.
 [[nodiscard]] bool parse_sensor_status(
   const std::uint8_t * data, std::size_t max_bytes, std::uint16_t param_num, SensorStatus & out);
+// The SDK asks for a fixed key list; the Mid-360S answers every key it supports and sets return
+// code 0x20 ("parameter not supported") for the rest. Measured on a real sensor: ret 0x20 with 31
+// valid values. Any other non-zero code is a failure.
+[[nodiscard]] constexpr bool query_answer_usable(std::uint8_t ret_code) noexcept
+{
+  return ret_code == 0U || ret_code == 0x20U;
+}
 // Highest HMS level in the list: 1 info, 2 warning, 3 error, 4 fatal (vendor HMS table), 0 none.
 [[nodiscard]] std::uint8_t worst_hms_level(const SensorStatus & s) noexcept;
 [[nodiscard]] inline Vec3d convert_imu_accel_mps2(const Vec3d & g) noexcept

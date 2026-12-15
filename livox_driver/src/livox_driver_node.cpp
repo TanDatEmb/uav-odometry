@@ -41,7 +41,7 @@ struct SdkBridge
     livox_status st, std::uint32_t h, LivoxLidarDiagInternalInfoResponse * r, void * ctx)
   {
     auto * n = static_cast<LivoxDriverNode *>(ctx);
-    if (!n || !r || st != kLivoxLidarStatusSuccess || r->ret_code != 0U) {
+    if (!n || !r || st != kLivoxLidarStatusSuccess || !query_answer_usable(r->ret_code)) {
       return;
     }
     if (const Lock lk(n->mtx_); n->registry_.accepts(h)) {
