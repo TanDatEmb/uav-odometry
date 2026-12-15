@@ -83,6 +83,22 @@ def timing(t_ns: np.ndarray, period_ns: int) -> dict:
     }
 
 
+LEAD_STILL_S = 3.0  # inside the 5 s of stillness the turn procedure asks for; a report window, not a limit
+
+
+def still_window_z(t_ns: np.ndarray, gyro_z: np.ndarray, lead: bool) -> tuple[float, float] | None:
+    """Mean and std of gyro z over the first (lead) or last LEAD_STILL_S seconds of a recording.
+
+    None unless the lead and tail windows are disjoint and hold at least 2 samples. A large std
+    tells the reader the window was not still; nothing is judged here.
+    """
+    span_s = (t_ns[-1] - t_ns[0]) * 1e-9
+    edge = (t_ns - t_ns[0]) * 1e-9 <= LEAD_STILL_S if lead else (t_ns[-1] - t_ns) * 1e-9 <= LEAD_STILL_S
+    if span_s < 2.0 * LEAD_STILL_S or edge.sum() < 2:
+        return None
+    return float(gyro_z[edge].mean()), float(gyro_z[edge].std())
+
+
 def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
           end_ns: int | None = None) -> dict:
     """imu: t_ns, gyro (n x 3, rad/s), accel (n x 3, m/s^2). health: one dict per message.
@@ -114,6 +130,15 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
             span_s=float(imu['t_ns'][-1] - imu['t_ns'][0]) * 1e-9,
             accel_mean_mps2=accel.mean(axis=0).tolist(), accel_std_mps2=accel.std(axis=0).tolist(),
             accel_norm_mps2=norm)
+        # Gyro z bias from the still lead removes bias * span from the angle; the tail bias shows
+        # whether it drifted during the run (the angle is untrusted if it did).
+        t_i64 = np.asarray(imu['t_ns'], dtype=np.int64)
+        lead_w, tail_w = still_window_z(t_i64, gyro[:, 2], True), still_window_z(t_i64, gyro[:, 2], False)
+        report['imu'].update(
+            bias_z_radps=lead_w[0] if lead_w else None, bias_window_std_radps=lead_w[1] if lead_w else None,
+            bias_tail_z_radps=tail_w[0] if tail_w else None,
+            turned_z_bias_corrected_deg=report['imu']['turned_z_deg']
+            - math.degrees(lead_w[0] * report['imu']['span_s']) if lead_w else None)
         if not (np.isfinite(gyro).all() and np.isfinite(accel).all()):
             fails.append('non-finite IMU values')
         band = require_m15_param('accel_unit_band')[0]

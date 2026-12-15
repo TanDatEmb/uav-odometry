@@ -83,6 +83,39 @@ class DeskCaptureTest(unittest.TestCase):
         turn['gyro'][:, 2] = np.pi / 2 / ((N - 1) * 0.005)
         self.assertAlmostEqual(check(turn, health(), None, False)['imu']['turned_z_deg'], 90.0, 6)
 
+    @staticmethod
+    def _turn_stream(gyro_z, n=1400):
+        gyro = np.zeros((n, 3))
+        gyro[:, 2] = gyro_z
+        return {'t_ns': np.arange(n) * 5_000_000, 'gyro': gyro, 'accel': np.tile((0.0, 0.0, 9.81), (n, 1))}
+
+    def test_bias_from_the_still_lead_is_removed_from_the_turn(self):
+        n, bias = 1400, -0.0077  # 7 s: 3.1 s still, a 90 degree turn in 0.3 s, still again
+        gyro_z = np.full(n, bias)
+        gyro_z[620:680] += np.pi / 2 / (60 * 0.005)
+        got = check(self._turn_stream(gyro_z), health(), None, False)['imu']
+        self.assertAlmostEqual(got['turned_z_deg'], 90.0 + np.degrees(bias * (n - 1) * 0.005), 6)
+        self.assertAlmostEqual(got['turned_z_bias_corrected_deg'], 90.0, 6)
+        self.assertAlmostEqual(got['bias_z_radps'], bias, 9)
+        self.assertAlmostEqual(got['bias_tail_z_radps'], bias, 9)
+        self.assertLess(got['bias_window_std_radps'], 1e-9)
+
+    def test_must_fail_no_still_lead_or_drifting_bias_or_short_capture_is_visible(self):
+        # The turn starts at once: the lead window holds the turn, so its std is large and the
+        # corrected angle is far from the raw one; the report shows it instead of a clean number.
+        gyro_z = np.zeros(1400)
+        gyro_z[:100] = 3.0
+        got = check(self._turn_stream(gyro_z), health(), None, False)['imu']
+        self.assertGreater(got['bias_window_std_radps'], 1.0)
+        self.assertGreater(abs(got['turned_z_bias_corrected_deg'] - got['turned_z_deg']), 50.0)
+        # A bias that drifts during the run: lead and tail biases differ.
+        drift = np.linspace(-0.006, -0.009, 1400)
+        got = check(self._turn_stream(drift), health(), None, False)['imu']
+        self.assertGreater(abs(got['bias_tail_z_radps'] - got['bias_z_radps']), 0.001)
+        # Shorter than two windows: no bias and no corrected angle (None), never a made-up one.
+        got = check(self._turn_stream(np.zeros(400), 400), health(), None, False)['imu']
+        self.assertEqual((got['bias_z_radps'], got['turned_z_bias_corrected_deg']), (None, None))
+
     def test_accel_norm_is_not_judged_while_moving(self):
         self.assertTrue(check(imu(accel_z=12.0), health(), None, still=False)['passed'])
 
