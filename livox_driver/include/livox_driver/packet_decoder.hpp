@@ -71,6 +71,11 @@ struct SensorStatus
 {
   return ret_code == 0U || ret_code == 0x20U;
 }
+// Vendor work state asked for at start: 0x01 sampling, 0x02 idle (bench runs only).
+[[nodiscard]] constexpr std::uint8_t target_work_state(bool hold_idle) noexcept
+{
+  return hold_idle ? 0x02U : 0x01U;
+}
 // Highest HMS level in the list: 1 info, 2 warning, 3 error, 4 fatal (vendor HMS table), 0 none.
 [[nodiscard]] std::uint8_t worst_hms_level(const SensorStatus & s) noexcept;
 [[nodiscard]] inline Vec3d convert_imu_accel_mps2(const Vec3d & g) noexcept

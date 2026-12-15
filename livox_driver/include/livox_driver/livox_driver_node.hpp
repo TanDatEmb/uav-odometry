@@ -56,6 +56,7 @@ private:
   double gamma_mps2_{kStdGravityMps2}, accel_band_mps2_{kDefaultAccelBandMps2};
   std::uint64_t stale_ns_{kDefaultStaleNs};
   int scan_pattern_{-1}, dual_emit_{-1};
+  bool hold_idle_{false};  // bench only: ask for vendor state 0x02 instead of sampling
   std::uint8_t cmd_mask_{ConfigHandshake::kCoreMask};
   bool sdk_started_{false};
   std::atomic<bool> idle_acked_{false}, shutting_down_{false};
