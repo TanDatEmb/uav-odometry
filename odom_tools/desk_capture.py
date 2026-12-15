@@ -51,10 +51,13 @@ def timing(t_ns: np.ndarray) -> dict:
     }
 
 
-def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool) -> dict:
+def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool,
+          end_ns: int | None = None) -> dict:
     """imu: t_ns, gyro (n x 3, rad/s), accel (n x 3, m/s^2). health: one dict per message.
 
-    clouds: per scan t_ns, points, max_offset_ms, non_finite; None when points were not recorded.
+    clouds: per scan t_ns, points, max_offset_ms, non_finite; None when points were not asked for.
+    end_ns: host time the recording was stopped; with imu['last_recv_ns'] it shows a stream that
+    stopped early, which gaps between samples cannot show.
     """
     fails: list[str] = []
     report: dict = {'imu': timing(imu['t_ns']), 'failures': fails}
@@ -65,7 +68,10 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool)
         norm = float(np.linalg.norm(accel.mean(axis=0)))
         report['imu'].update(
             gyro_mean_radps=gyro.mean(axis=0).tolist(), gyro_std_radps=gyro.std(axis=0).tolist(),
-            gyro_z_min_radps=float(gyro[:, 2].min()), gyro_z_max_radps=float(gyro[:, 2].max()),
+            # Net rotation about z: one quarter turn counter-clockwise from above reads +90.
+            turned_z_deg=math.degrees(float(np.sum(
+                gyro[1:, 2] * np.diff(np.asarray(imu['t_ns'], dtype=np.int64)) * 1e-9))),
+            span_s=float(imu['t_ns'][-1] - imu['t_ns'][0]) * 1e-9,
             accel_mean_mps2=accel.mean(axis=0).tolist(), accel_std_mps2=accel.std(axis=0).tolist(),
             accel_norm_mps2=norm)
         if not (np.isfinite(gyro).all() and np.isfinite(accel).all()):
@@ -77,16 +83,26 @@ def check(imu: dict, health: list[dict], clouds: list[dict] | None, still: bool)
         if report['imu'][name]:
             fails.append(f'IMU {name}: {report["imu"][name]}')
 
+    if end_ns is not None and imu.get('last_recv_ns') is not None:
+        silent_s = (end_ns - imu['last_recv_ns']) * 1e-9
+        if silent_s > require_m15_param('livox_stale_timeout')[0]:
+            fails.append(f'IMU stopped {silent_s:.1f} s before the end of the recording')
+
     # Counters are cumulative since driver start: only what rises after PTP lock counts.
     locked = [i for i, h in enumerate(health) if h.get('ptp_locked') == 'true']
-    if not locked:
-        fails.append('PTP never locked (or no health messages)')
+    if len(locked) < 2:  # one locked message gives no interval to judge the counters over
+        fails.append('PTP never locked (or fewer than two locked health messages)')
     else:
         after = health[locked[0]:]
         if any(h.get('ptp_locked') != 'true' for h in after):
             fails.append('PTP lock lost during the recording')
+        absent = [k for k in FAULT_COUNTERS if k not in after[0] or k not in after[-1]]
+        if absent:
+            fails.append(f'health lacks counters: {", ".join(absent)}')
         report['driver_counters'] = {
-            k: int(after[-1].get(k, 0)) - int(after[0].get(k, 0)) for k in FAULT_COUNTERS}
+            k: int(after[-1][k]) - int(after[0][k]) for k in FAULT_COUNTERS if k not in absent}
+        if any(h.get('stale') == 'true' for h in after[1:]):
+            fails.append('driver reported a stale stream')
         fails += [f'driver {k} rose by {v}' for k, v in report['driver_counters'].items() if v]
 
     if clouds is not None:
@@ -126,7 +142,7 @@ def read_bag(path: pathlib.Path) -> tuple[dict, list[dict], list[dict] | None]:
     health: list[dict] = []
     clouds: list[dict] = []
     while reader.has_next():
-        topic, raw, _ = reader.read_next()
+        topic, raw, recv_ns = reader.read_next()
         msg = deserialize_message(raw, types[topic])
         if topic == '/livox/health':
             health.append({kv.key: kv.value for s in msg.status for kv in s.values})
@@ -135,6 +151,7 @@ def read_bag(path: pathlib.Path) -> tuple[dict, list[dict], list[dict] | None]:
         if topic == '/livox/imu':
             w, a = msg.angular_velocity, msg.linear_acceleration
             imu['t_ns'].append(t_ns)
+            imu['last_recv_ns'] = recv_ns
             imu['gyro'].append((w.x, w.y, w.z))
             imu['accel'].append((a.x, a.y, a.z))
         elif topic == '/livox/points':
@@ -160,6 +177,10 @@ def record(out: pathlib.Path, seconds: float, points: bool) -> pathlib.Path:
             end = time.monotonic() + seconds
             while time.monotonic() < end and proc.poll() is None:
                 time.sleep(0.5)
+            if proc.poll() is not None:
+                raise RuntimeError(f'recorder stopped early, see {out / "record.log"}')
+            meta = {'end_ns': time.time_ns(), 'points': points}
+            (out / 'record.json').write_text(json.dumps(meta))
         finally:
             if proc.poll() is None:
                 os.killpg(proc.pid, signal.SIGINT)  # lets the bag close cleanly
@@ -182,7 +203,12 @@ def main(argv: list[str] | None = None) -> int:
             bag = record(args.path, args.seconds, args.points)
         else:
             bag = args.path
-        report = check(*read_bag(bag), still=args.still)
+        meta_file = bag.parent / 'record.json'
+        meta = json.loads(meta_file.read_text()) if meta_file.exists() else {}
+        imu, health, clouds = read_bag(bag)
+        if clouds is None and (args.points or meta.get('points')):
+            clouds = []  # asked for and never seen: must not pass
+        report = check(imu, health, clouds, still=args.still, end_ns=meta.get('end_ns'))
         log = bag.parent / 'record.log'
         lost = recorder_lost(log.read_text(errors='ignore')) if log.exists() else 0
         if lost:

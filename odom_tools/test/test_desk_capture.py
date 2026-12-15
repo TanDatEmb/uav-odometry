@@ -5,7 +5,7 @@ import unittest
 
 import numpy as np
 
-from odom_tools.desk_capture import REPO, check, cloud_summary, record, recorder_lost
+from odom_tools.desk_capture import FAULT_COUNTERS, REPO, check, cloud_summary, record, recorder_lost
 
 N = 400
 
@@ -16,8 +16,8 @@ def imu(t_ns=None, accel_z=9.81):
 
 
 def health(**last):
-    base = {'ptp_locked': 'true', 'udp_breaks': '3', 'dropped_non_ptp': '7'}
-    return [{'ptp_locked': 'false', 'dropped_non_ptp': '5'}, base, {**base, **last}]
+    base = {'ptp_locked': 'true', 'stale': 'false', **{k: '3' for k in FAULT_COUNTERS}}
+    return [{'ptp_locked': 'false', 'dropped_non_ptp': '1'}, base, {**base, **last}]
 
 
 def clouds(n=10):
@@ -46,8 +46,11 @@ class DeskCaptureTest(unittest.TestCase):
             ('no IMU', (imu(t[:0]), health(), None), 'no IMU messages'),
             ('NaN gyro', (nan, health(), None), 'non-finite'),
             ('driver drops packets', (imu(), health(udp_breaks='4'), None), 'udp_breaks rose by 1'),
+            ('one locked message', (imu(), health()[:2], None), 'fewer than two'),
+            ('counter missing', (imu(), [{'ptp_locked': 'true'}] * 2, None), 'health lacks'),
+            ('stale stream', (imu(), health(stale='true'), None), 'stale'),
             ('never locked', (imu(), [{'ptp_locked': 'false'}], None), 'PTP never locked'),
-            ('lock lost', (imu(), health(ptp_locked='false'), None), 'PTP lock lost'),
+            ('lock lost', (imu(), health() + [{**health()[-1], 'ptp_locked': 'false'}], None), 'PTP lock lost'),
             ('accel still in g', (imu(accel_z=1.0), health(), None), 'accel norm at rest'),
             ('lost scan', (imu(), health(), dropped_scan), 'points missing: 1'),
             ('no scans', (imu(), health(), []), 'no point clouds'),
@@ -55,6 +58,17 @@ class DeskCaptureTest(unittest.TestCase):
             with self.subTest(case=name):
                 failures = check(*args, still=True)['failures']
                 self.assertTrue(any(text in f for f in failures), failures)
+
+    def test_must_fail_stream_stopping_early(self):
+        stream = {**imu(), 'last_recv_ns': 10_000_000_000}
+        self.assertEqual(check(stream, health(), None, False, end_ns=10_100_000_000)['failures'], [])
+        failures = check(stream, health(), None, False, end_ns=15_000_000_000)['failures']
+        self.assertTrue(any('stopped 5.0 s' in f for f in failures), failures)
+
+    def test_net_turn_has_the_sign_of_gyro_z(self):
+        turn = imu()
+        turn['gyro'][:, 2] = np.pi / 2 / ((N - 1) * 0.005)
+        self.assertAlmostEqual(check(turn, health(), None, False)['imu']['turned_z_deg'], 90.0, 6)
 
     def test_accel_norm_is_not_judged_while_moving(self):
         self.assertTrue(check(imu(accel_z=12.0), health(), None, still=False)['passed'])
